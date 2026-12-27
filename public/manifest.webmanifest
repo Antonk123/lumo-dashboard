@@ -1,0 +1,10 @@
+{
+  "id": "/", "name": "Lumo", "short_name": "Lumo", "lang": "en",
+  "description": "Your apps and services in one place.",
+  "display": "standalone", "start_url": "/", "scope": "/",
+  "theme_color": "#101525", "background_color": "#101525",
+  "icons": [
+    {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}

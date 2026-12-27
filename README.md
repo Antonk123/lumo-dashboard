@@ -1,10 +1,10 @@
 # Lumo
 
-A self-hosted dashboard for apps, services and homelab widgets. **Milestone 0 is a delivery probe, not the dashboard.** It serves a static preview with the release revision, one persistent display setting and a health endpoint. No live integrations, user login or public listening port.
+A private-development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Storage reports the filesystem backing the app data directory, not arbitrary host disks. Lumo does not crawl the network or inspect external services.
 
 ## Run in a fresh cloud workspace
 
-Node 22 or 24, npm and an empty working directory are sufficient after checkout. No VPN, registry login, Docker or home network is needed for app development.
+Node 22.18+ or 24, npm and an empty working directory are sufficient after checkout. No VPN, registry login, Docker or home network is needed for app development.
 
 ```sh
 npm ci --ignore-scripts
@@ -13,6 +13,14 @@ npm start
 # in a second shell
 node smoke.mjs http://127.0.0.1:8080 local 'My dashboard'
 ```
+
+Open `http://127.0.0.1:8080` from the same host. For the browser test, use `npx playwright install chromium` then `npm run test:ui` or set `CHROMIUM` to a local Chrome/Chromium executable. Tests create isolated, disposable data directories.
+
+## First launch
+
+Use the single-use code in `data/setup-code` from the server console to create the administrator. In Compose, open a private terminal on the Docker host and run `docker compose exec lumo cat /app/data/setup-code`. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. There is no password recovery UI yet.
+
+For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in is only for direct local development. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Avoid concurrent edits from multiple tabs; dashboard saves replace the complete document.
 
 ## Install an approved build
 

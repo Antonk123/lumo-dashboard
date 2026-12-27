@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      offline_copy:
+        description: Export a one-day amd64 archive for offline rehearsal
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 jobs:
@@ -19,6 +25,8 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --ignore-scripts && npm run check
+      - name: Exercise the browser on an isolated local volume
+        run: CHROMIUM=$(command -v google-chrome) npm run test:ui
       - name: Test a clean Compose install and container replacement
         run: |
           docker build --build-arg REVISION="$GITHUB_SHA" -t lumo:test .
@@ -29,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency: lumo-dev-publish
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: 'false'
     permissions:
       contents: read
       packages: write
@@ -71,10 +81,12 @@ jobs:
           bash ci/smoke.sh
           docker run --rm --platform linux/arm64 --network none "$LUMO_IMAGE" node -e '
             const fs = require("node:fs");
+            require("node:sqlite"); require("fastify"); require("@fastify/cookie"); require("@fastify/rate-limit");
             if(process.arch !== "arm64" || fs.readFileSync("revision.txt", "utf8") !== process.argv[1]) process.exit(1);' "$GITHUB_SHA"
           echo "Verified $LUMO_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           echo "Verified $LUMO_IMAGE"
       - name: Export a short-lived amd64 offline test copy
+        if: github.event_name == 'workflow_dispatch' && inputs.offline_copy
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -85,6 +97,7 @@ jobs:
           cd "$RUNNER_TEMP"
           sha256sum lumo-amd64.tar.gz > lumo-amd64.tar.gz.sha256
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: github.event_name == 'workflow_dispatch' && inputs.offline_copy
         with:
           name: lumo-amd64-${{ github.sha }}
           path: ${{ runner.temp }}/lumo-amd64.tar.gz*

@@ -1,0 +1,62 @@
+export type User = { username: string; role: 'admin' | 'user' };
+export type Session = { needsSetup: boolean; user: User | null };
+export type Entry = {
+  id: string;
+  name: string;
+  url: string;
+  category: string;
+  description: string;
+  icon: string;
+};
+export type Theme = 'system' | 'light' | 'dark';
+export type Dashboard = { apps: Entry[]; favorites: string[]; widgets: string[]; theme: Theme };
+export type Metrics = { version: string; revision: string; free: number | null; total: number | null };
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+export async function api<T>(path: string, method = 'GET', value?: unknown): Promise<T> {
+  const response = await fetch('/api/' + path, {
+    method,
+    cache: 'no-store',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: value === undefined ? {} : { 'X-Lumo': '1', 'Content-Type': 'application/json' },
+    body: value === undefined ? undefined : JSON.stringify(value),
+    signal: AbortSignal.timeout(15000),
+  });
+  const result = response.status === 204 ? null : await response.json();
+  if (!response.ok) throw new ApiError(result?.error || 'Request failed. Please try again.', response.status);
+  return result;
+}
+export function message(error: unknown) {
+  return error instanceof ApiError
+    ? error.message
+    : 'Cannot reach Lumo. Check your connection and try again.';
+}
+export function safeUrl(input: string) {
+  try {
+    const u = new URL(input);
+    if (!['http:', 'https:'].includes(u.protocol) || u.username || u.password) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+export function matching(items: Entry[], query: string) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  return items.filter((a) => {
+    const text = [a.name, a.description, a.category, new URL(a.url).hostname].join(' ').toLowerCase();
+    return terms.every((t) => text.includes(t));
+  });
+}
+export function capacity(bytes: number) {
+  return (
+    new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(bytes / (bytes >= 1e12 ? 1e12 : 1e9)) +
+    (bytes >= 1e12 ? ' TB' : ' GB')
+  );
+}
