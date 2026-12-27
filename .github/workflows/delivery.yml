@@ -56,7 +56,10 @@ jobs:
           push: true
           tags: ${{ steps.ref.outputs.image }}:sha-${{ github.sha }}
           build-args: REVISION=${{ github.sha }}
-          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          labels: |
+            io.lumo.ref=${{ github.ref }}
+            io.lumo.run=${{ github.run_number }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
       - name: Verify published image by digest on both architectures
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
@@ -71,6 +74,23 @@ jobs:
             if(process.arch !== "arm64" || fs.readFileSync("revision.txt", "utf8") !== process.argv[1]) process.exit(1);' "$GITHUB_SHA"
           echo "Verified $LUMO_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           echo "Verified $LUMO_IMAGE"
+      - name: Export a short-lived amd64 offline test copy
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker tag "$IMAGE@$DIGEST" "lumo-dev:$GITHUB_SHA"
+          docker save --platform linux/amd64 "lumo-dev:$GITHUB_SHA" | gzip -1 > "$RUNNER_TEMP/lumo-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum lumo-amd64.tar.gz > lumo-amd64.tar.gz.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: lumo-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/lumo-amd64.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
       - name: Promote verified main tip to edge
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -82,20 +102,3 @@ jobs:
           test "$tip" = "$GITHUB_SHA"
           docker buildx imagetools create --tag "$IMAGE:edge" "$IMAGE@$DIGEST"
           docker buildx imagetools inspect "$IMAGE:edge"
-      - name: Export a short-lived amd64 offline test copy
-        env:
-          IMAGE: ${{ steps.ref.outputs.image }}
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          set -euo pipefail
-          docker tag "$IMAGE@$DIGEST" "lumo-dev:$GITHUB_SHA"
-          docker save "lumo-dev:$GITHUB_SHA" | gzip -1 > "$RUNNER_TEMP/lumo-amd64.tar.gz"
-          cd "$RUNNER_TEMP"
-          sha256sum lumo-amd64.tar.gz > lumo-amd64.tar.gz.sha256
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: lumo-amd64-${{ github.sha }}
-          path: ${{ runner.temp }}/lumo-amd64.tar.gz*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
