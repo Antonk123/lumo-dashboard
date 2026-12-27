@@ -1,0 +1,101 @@
+name: Delivery
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts && npm run check
+      - name: Test a clean Compose install and container replacement
+        run: |
+          docker build --build-arg REVISION="$GITHUB_SHA" -t lumo:test .
+          LUMO_IMAGE=lumo:test bash ci/smoke.sh
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency: lumo-dev-publish
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: ref
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - name: Publish commit build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        id: build
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.ref.outputs.image }}:sha-${{ github.sha }}
+          build-args: REVISION=${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+      - name: Verify published image by digest on both architectures
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          export LUMO_IMAGE="$IMAGE@$DIGEST"
+          docker pull --platform linux/amd64 "$LUMO_IMAGE"
+          bash ci/smoke.sh
+          docker run --rm --platform linux/arm64 --network none "$LUMO_IMAGE" node -e '
+            const fs = require("node:fs");
+            if(process.arch !== "arm64" || fs.readFileSync("revision.txt", "utf8") !== process.argv[1]) process.exit(1);' "$GITHUB_SHA"
+          echo "Verified $LUMO_IMAGE" >> "$GITHUB_STEP_SUMMARY"
+          echo "Verified $LUMO_IMAGE"
+      - name: Promote verified main tip to edge
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.ref.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$tip" = "$GITHUB_SHA"
+          docker buildx imagetools create --tag "$IMAGE:edge" "$IMAGE@$DIGEST"
+          docker buildx imagetools inspect "$IMAGE:edge"
+      - name: Export a short-lived amd64 offline test copy
+        env:
+          IMAGE: ${{ steps.ref.outputs.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker tag "$IMAGE@$DIGEST" "lumo-dev:$GITHUB_SHA"
+          docker save "lumo-dev:$GITHUB_SHA" | gzip -1 > "$RUNNER_TEMP/lumo-amd64.tar.gz"
+          cd "$RUNNER_TEMP"
+          sha256sum lumo-amd64.tar.gz > lumo-amd64.tar.gz.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: lumo-amd64-${{ github.sha }}
+          path: ${{ runner.temp }}/lumo-amd64.tar.gz*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

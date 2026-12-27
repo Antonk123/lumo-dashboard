@@ -1,0 +1,17 @@
+services:
+  lumo:
+    image: ${LUMO_IMAGE:?Set LUMO_IMAGE to a published image with digest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${LUMO_PORT:-3187}:8080"
+    environment:
+      LUMO_LABEL: ${LUMO_LABEL:-My dashboard}
+    volumes:
+      - data:/app/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    pids_limit: 80
+volumes:
+  data:

@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+
+// Probe a real HTTP listener. The runner owns the expected release and seed value.
+const [url, revision, label] = process.argv.slice(2);
+assert.ok(url && revision && label, 'usage: node smoke.mjs ORIGIN REVISION LABEL');
+const get = path => fetch(new URL(path, url), { redirect: 'error', signal: AbortSignal.timeout(8000) });
+const health = await get('/healthz');
+assert.equal(health.status, 200);
+const build = await health.json();
+assert.equal(build.status, 'ok');
+assert.equal(build.revision, revision);
+const page = await get('/');
+assert.equal(page.status, 200);
+const body = await page.text();
+assert.ok(body.includes(`<h1>${label}</h1>`), 'persistent label mismatch');
+assert.ok(body.includes(build.version));
+console.log(`Lumo ${build.version} ${revision}: healthy, setting preserved`);
