@@ -1,12 +1,15 @@
-import { createServer } from 'node:http';
+import Fastify from 'fastify';
+import { registerApi } from './api.mjs';
+import { readdir, statfs } from 'node:fs/promises';
+import { extname } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const asset = name => readFile(new URL(name, import.meta.url), 'utf8');
+const asset = (name) => readFile(new URL(name, import.meta.url), 'utf8');
 const { version } = JSON.parse(await asset('package.json'));
-const logo = await asset('fold.svg');
-const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escape = (s) =>
+  s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
 async function settings(dir, label) {
   await mkdir(dir, { recursive: true });
@@ -25,29 +28,75 @@ async function settings(dir, label) {
 
 export async function createApp(directory, revision, initialLabel = 'My dashboard') {
   const { label } = await settings(directory, initialLabel);
-  const html = `<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>Lumo · Delivery preview</title>
-<style>body{margin:0;min-height:100svh;display:grid;place-items:center;background:#10141f;color:#f9fafe;font:16px system-ui,sans-serif}main{width:min(82%,540px);padding:3rem 0}svg{width:128px;height:auto}h1{font-size:clamp(2rem,6vw,3rem);letter-spacing:-.05em;overflow-wrap:anywhere;margin:1.6em 0 .4em}p{color:#b4c3dd;line-height:1.55}small{display:block;color:#a6caff;border-top:1px solid #ffffff20;margin-top:3rem;padding-top:1.2rem;font:14px monospace}</style>
-<main>${logo}<h1>${escape(label)}</h1><p>Cloud update · No services connected.</p><small>${escape(version)} · ${escape(revision.slice(0, 12))}</small></main></html>`;
-  return createServer((req, res) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'");
-    if (!['GET', 'HEAD'].includes(req.method)) return res.writeHead(405, { Allow: 'GET, HEAD' }).end();
-    if (req.url === '/') return res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }).end(html);
-    if (req.url === '/healthz') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ status: 'ok', version, revision }));
-    }
-    res.writeHead(404).end();
+  const root = new URL('./dist/', import.meta.url);
+  const html = (await asset('./dist/index.html')).replace(
+    '</head>',
+    `<meta name="application-name" content="${escape(label)}"><meta name="version" content="${escape(version)}"></head>`,
+  );
+  const app = Fastify({ bodyLimit: 256 * 1024, logger: false, requestTimeout: 20000 });
+  app.addHook('onRequest', async (request, reply) => {
+    reply.header('Cache-Control', 'no-store');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header(
+      'Content-Security-Policy',
+      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+    );
   });
+  app.get('/', async (_, reply) => reply.type('text/html').send(html));
+  app.post('/', async (_, reply) => reply.header('Allow', 'GET, HEAD').code(405).send());
+  app.get('/healthz', async () => ({ status: 'ok', version, revision }));
+  const types = {
+    '.png': 'image/png',
+    '.webp': 'image/webp',
+    '.svg': 'image/svg+xml',
+    '.css': 'text/css',
+    '.woff2': 'font/woff2',
+    '.webmanifest': 'application/manifest+json',
+    '.js': 'text/javascript',
+    '.txt': 'text/plain',
+    '.html': 'text/html',
+  };
+  // Register exact build outputs; never interpret a request path as a filename.
+  for (const file of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    const path = file.parentPath.endsWith('/assets') ? 'assets/' + file.name : file.name;
+    const type = types[extname(path)];
+    if (!type || path === 'index.html') continue;
+    const bytes = await readFile(new URL(path, root));
+    app.get('/' + path, async (_, reply) => {
+      reply.header(
+        'Cache-Control',
+        path.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      );
+      return reply.type(type).send(bytes);
+    });
+  }
+  await registerApi(app, directory, async () => {
+    const fs = await statfs(directory).catch(() => null);
+    return {
+      version,
+      revision,
+      free: fs ? fs.bavail * fs.bsize : null,
+      total: fs ? fs.blocks * fs.bsize : null,
+    };
+  });
+  await app.ready();
+  // Preserve the existing HTTP server contract for the listener and tests.
+  app.server.once('close', () => {
+    void app.close();
+  });
+  return app.server;
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const revision = await asset('revision.txt').then(s => s.trim(), e => {
-    if (e.code === 'ENOENT') return 'local';
-    throw e;
-  });
+  const revision = await asset('revision.txt').then(
+    (s) => s.trim(),
+    (e) => {
+      if (e.code === 'ENOENT') return 'local';
+      throw e;
+    },
+  );
   const app = await createApp(process.env.DATA_DIR || './data', revision, process.env.LUMO_LABEL);
   app.listen(8080, process.env.HOST || '127.0.0.1');
   process.on('SIGTERM', () => app.close());
