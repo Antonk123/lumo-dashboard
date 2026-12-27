@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
@@ -94,6 +94,111 @@ try {
   await button('Delete app');
   await button('Confirm deletion');
   await p.getByText('Add your first app', { exact: true }).waitFor();
+  await writeFile(
+    join(data, 'discovery.json'),
+    JSON.stringify({
+      version: 1,
+      at: Date.now(),
+      apps: [
+        { name: 'Plex', category: 'Media', source: 'Proxy', status: 'up', url: 'https://plex.example.test' },
+        {
+          name: 'Media player',
+          category: 'Media',
+          source: 'Portainer',
+          status: 'running',
+          url: 'https://plex.example.test/',
+        },
+        {
+          name: 'UniFi',
+          category: 'Network',
+          source: 'Proxy',
+          status: 'protected',
+          url: 'https://router.example.test/',
+        },
+        {
+          name: 'Home Assistant',
+          category: 'Home',
+          source: 'Homepage',
+          status: 'unknown',
+          url: 'https://home.example.test/',
+        },
+      ],
+      metrics: { streams: 0, plays: 20, lights: 4, clients: 17, devices: 3, entities: 12, version: '2026.1' },
+      disks: [{ name: 'Media', total: 1e12, free: 2e11 }],
+    }),
+  );
+  await p.reload();
+  await button('Discover');
+  await p.getByText('Plex', { exact: true }).waitFor();
+  assert.equal(await p.locator('.candidate').count(), 3);
+  assert.equal(await p.locator('article').count(), 0);
+  await shot('discover-mobile');
+  await button('Filter: Portainer');
+  assert.equal(await p.locator('.candidate').count(), 1);
+  await button('Select Plex');
+  await button('Add 1 app');
+  await p.locator('article [data-status=up]').waitFor();
+  await p.locator('article [data-brand=plex]').waitFor();
+  await button('Discover');
+  await p.locator('dialog').getByText('UniFi', { exact: true }).waitFor();
+  assert.equal(await p.locator('.candidate').count(), 2);
+  await button('Import Homepage');
+  await p.locator('input[type=file]').setInputFiles({
+    name: 'services.yaml',
+    mimeType: 'application/yaml',
+    buffer: Buffer.from(`- Media:
+    - Jellyfin:
+        href: https://tv.example.test
+        widget:
+          key: private-fixture-not-a-link
+    - Already added:
+        href: https://plex.example.test/
+    - Skip:
+        href: https://app.example.test/?token=private-fixture-not-a-link
+`),
+  });
+  await p.getByText('Jellyfin', { exact: true }).waitFor();
+  assert.equal(await p.locator('.candidate').count(), 1);
+  await button('Select Jellyfin');
+  await button('Add 1 app');
+  await p.locator('article [data-brand=jellyfin]').waitFor();
+  await button('Widgets');
+  await button('Add Plex');
+  await button('Add Home Assistant');
+  await button('Add UniFi');
+  await button('Save widgets');
+  await p.locator('[data-disk=Media]').waitFor();
+  await button('Next widgets');
+  assert.match(await p.locator('[data-widget=plex]').innerText(), /0\s+streams/i);
+  assert.match(await p.locator('[data-widget=ha]').innerText(), /4\s+lights/i);
+  await shot('live-cards');
+  await button('Next widgets');
+  assert.match(await p.locator('[data-widget=unifi]').innerText(), /17\s+clients/i);
+  await p.reload();
+  await p.locator('article [data-brand=plex]').waitFor();
+  const saved = await p.evaluate(() => fetch('/api/dashboard').then((r) => r.json()));
+  assert.equal(saved.apps.length, 2);
+  assert.ok(!JSON.stringify(saved).includes('private-fixture'));
+  await p.setViewportSize({ width: 1440, height: 950 });
+  await button('Discover');
+  await shot('discover-wide');
+  for (const [width, height] of [
+    [320, 568],
+    [393, 852],
+    [768, 1024],
+    [1440, 950],
+  ]) {
+    await p.setViewportSize({ width, height });
+    assert.ok(await p.locator('dialog').evaluate((el) => el.scrollWidth <= el.clientWidth));
+    await p.getByRole('button', { name: 'Select UniFi' }).click();
+    assert.equal(await p.locator('article').count(), 2);
+    await button('Clear');
+  }
+  await button('Close');
+  await button('Add app');
+  await p.getByLabel('App name').fill('Sonarr');
+  await p.locator('.brand-search [data-brand=sonarr]').waitFor();
+  await button('Close');
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await p.reload();

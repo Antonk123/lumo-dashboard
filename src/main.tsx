@@ -55,6 +55,9 @@ import {
   type User,
 } from './model';
 import './style.css';
+import { Brand, brandIds, brandName, identify } from './library';
+import { Discover, StatusMark, fresh, keyFor, suggested, type Feed } from './discover';
+import { Compass } from 'lucide-react';
 
 const icons = {
   globe: Globe,
@@ -81,6 +84,9 @@ const widgetNames: Record<string, string> = {
   system: 'Lumo',
   storage: 'Storage',
   clock: 'UTC clock',
+  plex: 'Plex',
+  ha: 'Home Assistant',
+  unifi: 'UniFi',
 };
 const widgetIcons: Record<string, typeof Globe> = {
   apps: LayoutGrid,
@@ -88,6 +94,9 @@ const widgetIcons: Record<string, typeof Globe> = {
   system: Activity,
   storage: HardDrive,
   clock: Clock3,
+  plex: Film,
+  ha: House,
+  unifi: Wifi,
 };
 const empty: Dashboard = { theme: 'dark', widgets: [], apps: [], favorites: [] };
 const localTime = (now: Date, utc = false) =>
@@ -99,7 +108,8 @@ const localTime = (now: Date, utc = false) =>
   }).format(now);
 const logo = <img className="logo" src="/fold-dark.svg" alt="Lumo" />;
 function SymbolIcon({ icon }: { icon: string }) {
-  const Glyph = icons[icon as keyof typeof icons] || Globe;
+  if (brandName(icon)) return <Brand icon={icon} />;
+  const Glyph = Object.hasOwn(icons, icon) ? icons[icon as keyof typeof icons] : Globe;
   return (
     <span className={'symbol color-' + (Math.max(0, iconNames.indexOf(icon)) % 8)}>
       <Glyph aria-hidden />
@@ -121,7 +131,7 @@ function Dialog({
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
-    el.querySelector<HTMLInputElement>('input')?.focus();
+    if (title !== 'Discover') el.querySelector<HTMLInputElement>('input')?.focus();
     return () => el.close();
   }, []);
   return (
@@ -250,6 +260,8 @@ function Editor({
   remove: () => void;
   busy: boolean;
 }) {
+  const [manual, setManual] = useState(!!initial),
+    [brandQuery, setBrandQuery] = useState('');
   const [icon, setIcon] = useState(initial?.icon || 'globe'),
     [error, setError] = useState(''),
     [deleting, setDeleting] = useState(false);
@@ -285,7 +297,16 @@ function Editor({
     <form onSubmit={submit}>
       <label>
         App name
-        <input name="name" defaultValue={initial?.name} maxLength={48} required placeholder="Photos" />
+        <input
+          name="name"
+          onChange={(e) => {
+            if (!manual) setIcon(identify(e.target.value) || 'globe');
+          }}
+          defaultValue={initial?.name}
+          maxLength={48}
+          required
+          placeholder="Photos"
+        />
       </label>
       <label>
         URL
@@ -328,6 +349,40 @@ function Editor({
       </label>
       <fieldset>
         <legend>Icon</legend>
+        <div className="brand-search">
+          <SymbolIcon icon={icon} />
+          <input
+            aria-label="Find logo"
+            type="search"
+            value={brandQuery}
+            onChange={(e) => setBrandQuery(e.target.value)}
+            placeholder="Find a logo, e.g. Plex"
+          />
+        </div>
+        <div className="picker logos">
+          {brandIds
+            .filter((k) =>
+              [brandName(k), k, k === 'brand-ubiquiti' ? 'UniFi' : '']
+                .join(' ')
+                .toLowerCase()
+                .includes(brandQuery.toLowerCase()),
+            )
+            .map((k) => (
+              <button
+                type="button"
+                title={brandName(k)}
+                aria-label={'Logo ' + brandName(k)}
+                key={k}
+                aria-pressed={icon === k}
+                onClick={() => {
+                  setIcon(k);
+                  setManual(true);
+                }}
+              >
+                <SymbolIcon icon={k} />
+              </button>
+            ))}
+        </div>
         <div className="picker">
           {iconNames.map((k) => (
             <button
@@ -336,7 +391,10 @@ function Editor({
               aria-label={'Icon ' + k}
               key={k}
               aria-pressed={icon === k}
-              onClick={() => setIcon(k)}
+              onClick={() => {
+                setManual(true);
+                setIcon(k);
+              }}
             >
               <SymbolIcon icon={k} />
             </button>
@@ -356,10 +414,12 @@ function Editor({
   );
 }
 function WidgetEditor({
+  admin,
   active,
   save,
   busy,
 }: {
+  admin: boolean;
   active: string[];
   save: (widgets: string[]) => void;
   busy: boolean;
@@ -375,7 +435,12 @@ function WidgetEditor({
   return (
     <>
       <p>Three cards per page. Storage stays in a separate row.</p>
-      {[...keys, ...Object.keys(widgetNames).filter((k) => !keys.includes(k))].map((k) => {
+      {[
+        ...keys,
+        ...Object.keys(widgetNames).filter(
+          (k) => !keys.includes(k) && (admin || !['plex', 'ha', 'unifi'].includes(k)),
+        ),
+      ].map((k) => {
         const Mark = widgetIcons[k],
           on = keys.includes(k),
           label = widgetNames[k],
@@ -424,11 +489,13 @@ function Cards({
   data,
   now,
   metrics,
+  feed,
   act,
 }: {
   data: Dashboard;
   now: Date;
   metrics: Metrics | null;
+  feed: Feed | null;
   act: (k: string) => void;
 }) {
   const [page, setPage] = useState(0),
@@ -438,11 +505,41 @@ function Cards({
   const current = Math.min(page, Math.max(0, pages - 1));
   const switchPage = (by: number) => setPage((current + pages + by) % pages);
   const categories = new Set(data.apps.map((a) => a.category)).size;
+  const live = fresh(feed) ? feed?.metrics : undefined;
+  const unavailable: [string, string, string] = [
+    '—',
+    '',
+    feed?.state === 'stale' ? 'Data expired' : 'Unavailable',
+  ];
   const values: Record<string, [string, string, string]> = {
     apps: [String(data.apps.length), 'saved', categories === 1 ? '1 category' : `${categories} categories`],
     favorites: [String(data.favorites.length), 'of 8', 'Pinned to home'],
     system: [metrics ? 'Online' : 'Unknown', '', metrics ? `v${metrics.version}` : 'Status unavailable'],
-    clock: [localTime(now, true), '', 'Coordinated Universal Time'],
+    plex:
+      live?.streams != null
+        ? [
+            String(live.streams),
+            live.streams === 1 ? 'stream' : 'streams',
+            live.plays == null ? 'Active now' : `${live.plays} plays · 24h`,
+          ]
+        : unavailable,
+    ha:
+      live?.lights != null
+        ? [
+            String(live.lights),
+            live.lights === 1 ? 'light on' : 'lights on',
+            live.entities == null ? 'Home Assistant' : `${live.entities} entities`,
+          ]
+        : unavailable,
+    unifi:
+      live?.clients != null
+        ? [
+            String(live.clients),
+            live.clients === 1 ? 'client' : 'clients',
+            live.devices == null ? 'Connected' : `${live.devices} devices`,
+          ]
+        : unavailable,
+    clock: [localTime(now, true), '', 'Universal time'],
   };
   const hasDisk = metrics?.free != null && metrics.total != null && metrics.total > 0;
   return (
@@ -490,7 +587,14 @@ function Cards({
                   <div className="caption">
                     {k === 'system'
                       ? metrics?.revision.slice(0, 8)
-                      : now.toLocaleDateString('en', { timeZone: 'UTC' })}
+                      : k === 'clock'
+                        ? now.toLocaleDateString('en', { timeZone: 'UTC' })
+                        : fresh(feed) && feed?.at
+                          ? new Date(feed.at).toLocaleTimeString('en-GB', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : 'No live data'}
                   </div>
                 )}
               </button>
@@ -527,10 +631,29 @@ function Cards({
           </div>
         </button>
       )}
+      {data.widgets.includes('storage') &&
+        fresh(feed) &&
+        feed?.disks.map((d) => (
+          <button key={d.name} data-disk={d.name} className="storage" onClick={() => act('storage')}>
+            <HardDrive />
+            <b>{d.name}</b>
+            <div>
+              <span>
+                {capacity(d.free)} free of {capacity(d.total)}
+              </span>
+              <meter min={0} max={d.total} value={d.free} />
+            </div>
+          </button>
+        ))}
     </>
   );
 }
 function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
+  const admin = user.role === 'admin';
+  const tag = useRef(''),
+    generation = useRef(0);
+  const [feed, setFeed] = useState<Feed | null>(null),
+    [loadError, setLoadError] = useState('');
   const [data, setData] = useState<Dashboard>(empty),
     [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false);
@@ -544,20 +667,38 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     [metrics, setMetrics] = useState<Metrics | null>(null);
   const [page, setPage] = useState('home'),
     [notice, setNotice] = useState('');
+  async function reloadFeed() {
+    if (!admin) return;
+    const n = ++generation.current;
+    try {
+      const value = await api<Feed>('discovery');
+      if (n === generation.current) setFeed(value);
+    } catch (e) {
+      if (n === generation.current) {
+        setFeed(null);
+        if (e instanceof ApiError && e.status === 401) signedOut();
+      }
+    }
+  }
   function fail(err: unknown) {
     if (err instanceof ApiError && err.status === 401) signedOut();
     else setError(message(err));
   }
   useEffect(() => {
     let live = true;
-    api<Dashboard>('dashboard')
+    api<Dashboard>('dashboard?layout=2', 'GET', undefined, tag)
       .then((v) => {
         if (live) {
           setData(v);
           setLoaded(true);
         }
       })
-      .catch(fail);
+      .catch((e) => {
+        if (live) {
+          if (e instanceof ApiError && e.status === 401) signedOut();
+          else setLoadError(message(e));
+        }
+      });
     const refresh = () =>
       api<Metrics>('metrics')
         .then((m) => {
@@ -573,6 +714,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
       if (!document.hidden) {
         setNow(new Date());
         void refresh();
+        void reloadFeed();
       }
     };
     update();
@@ -581,6 +723,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     document.addEventListener('visibilitychange', update);
     return () => {
       live = false;
+      generation.current++;
       clearInterval(timer);
       clearInterval(tick);
       document.removeEventListener('visibilitychange', update);
@@ -621,7 +764,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const next = await api<Dashboard>('dashboard', 'PUT', { ...data, ...changes });
+      const next = await api<Dashboard>('dashboard', 'PUT', { ...data, ...changes }, tag);
       setData(next);
       if (active && !next.apps.some((a) => a.category === active)) setActive(null);
       if (close) show('');
@@ -672,6 +815,8 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
   const groups = Array.from(new Set(data.apps.map((a) => a.category))).sort((a, b) => a.localeCompare(b));
   const entries =
     page === 'favorites' ? pins : data.apps.filter((a) => active === null || a.category === active);
+  const waiting = suggested(feed, data.apps).length;
+  const statusByUrl = new Map((fresh(feed) ? feed?.apps : [])?.map((x) => [keyFor(x.url), x.status]));
   const hit = matching(data.apps, query);
   const linkProps = (a: Entry) => ({
     href: safeUrl(a.url) ?? undefined,
@@ -711,8 +856,11 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
         </header>
         {!panel && errorBox}
         {!loaded ? (
-          error ? (
-            <button onClick={() => location.reload()}>Reload</button>
+          loadError ? (
+            <>
+              <p role="alert">{loadError}</p>
+              <button onClick={() => location.reload()}>Reload</button>
+            </>
           ) : (
             <LoaderCircle className="spin" />
           )
@@ -728,10 +876,21 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   data={data}
                   now={now}
                   metrics={metrics}
+                  feed={feed}
                   act={(k) =>
                     k === 'apps' || k === 'favorites' ? go(k) : show(k === 'clock' ? 'Widgets' : 'System')
                   }
                 />
+                {!!waiting && (
+                  <button className="inbox" onClick={() => show('Discover')}>
+                    <Compass />
+                    <b>
+                      {waiting} new {waiting === 1 ? 'app' : 'apps'}
+                    </b>
+                    <span>Review suggestions</span>
+                    <ChevronRight />
+                  </button>
+                )}
                 {!!pins.length && (
                   <section>
                     <div className="between">
@@ -759,6 +918,10 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   {page === 'favorites' ? 'Favorites' : 'All apps'} <em>{entries.length}</em>
                 </h2>
                 <div className="controls">
+                  <button className="discover-btn" aria-label="Discover" onClick={() => show('Discover')}>
+                    <Compass />
+                    <span>Discover</span>
+                  </button>
                   <button
                     className="bare"
                     aria-label={list ? 'Grid view' : 'List view'}
@@ -808,7 +971,10 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   {entries.map((a) => (
                     <article key={a.id}>
                       <a {...linkProps(a)}>
-                        <SymbolIcon icon={a.icon} />
+                        <span className="marked">
+                          <SymbolIcon icon={a.icon} />
+                          {admin && <StatusMark status={statusByUrl.get(keyFor(a.url)) ?? 'unknown'} />}
+                        </span>
                         <div>
                           <b>{a.name}</b>
                           <small>{a.description || new URL(a.url).hostname}</small>
@@ -856,6 +1022,17 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
       {panel && (
         <Dialog title={panel} busy={busy} close={() => show('')} key={panel}>
           {errorBox}
+          {panel === 'Discover' && (
+            <Discover
+              admin={admin}
+              feed={feed}
+              existing={data.apps}
+              busy={busy}
+              save={(entries) => save({ apps: [...data.apps, ...entries] })}
+              refresh={reloadFeed}
+              Icon={SymbolIcon}
+            />
+          )}
           {panel === 'Search' && (
             <>
               <input
@@ -887,7 +1064,12 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
             </>
           )}
           {panel === 'Widgets' && (
-            <WidgetEditor active={data.widgets} busy={busy} save={(widgets) => save({ widgets })} />
+            <WidgetEditor
+              admin={admin}
+              active={data.widgets}
+              busy={busy}
+              save={(widgets) => save({ widgets })}
+            />
           )}
           {panel === 'Favorites' && (
             <>
@@ -971,10 +1153,28 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
           )}
           {panel === 'System' && (
             <>
+              {admin && (
+                <>
+                  <p>
+                    Collector:{' '}
+                    {feed?.at
+                      ? `${fresh(feed) ? 'Updated' : 'Stale'} · ${new Date(feed.at).toLocaleString()}`
+                      : 'No feed'}
+                  </p>
+                  <p>
+                    Plex counts sessions. Home Assistant counts light entities on. UniFi counts connected
+                    clients. Storage is free space, not used space.
+                  </p>
+                  <p>
+                    Green: HTTP response · Blue: sign-in required · Teal: container running · Red: not
+                    responding or stopped · Gray: not checked.
+                  </p>
+                </>
+              )}
               <p>Lumo {metrics?.version ?? '· Status unavailable'}</p>
               <p>Build: {metrics?.revision.slice(0, 12) ?? 'Unknown'}</p>
               <p>
-                Storage shows the filesystem backing the Lumo data volume, not the size of your media library.
+                Data volume shows the filesystem backing Lumo. Additional volumes come from your operator.
               </p>
             </>
           )}

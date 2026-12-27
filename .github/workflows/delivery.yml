@@ -25,6 +25,7 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: npm ci --ignore-scripts && npm run check
+      - run: python3 tools/test_collector.py
       - name: Exercise the browser on an isolated local volume
         run: CHROMIUM=$(command -v google-chrome) npm run test:ui
       - name: Test a clean Compose install and container replacement

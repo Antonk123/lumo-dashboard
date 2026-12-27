@@ -31,7 +31,8 @@ export async function createApp(directory, revision, initialLabel = 'My dashboar
   const root = new URL('./dist/', import.meta.url);
   const html = (await asset('./dist/index.html')).replace(
     '</head>',
-    `<meta name="application-name" content="${escape(label)}"><meta name="version" content="${escape(version)}"></head>`,
+    () =>
+      `<meta name="application-name" content="${escape(label)}"><meta name="version" content="${escape(version)}"></head>`,
   );
   const app = Fastify({ bodyLimit: 256 * 1024, logger: false, requestTimeout: 20000 });
   app.addHook('onRequest', async (request, reply) => {

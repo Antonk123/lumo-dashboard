@@ -1,6 +1,6 @@
 # Lumo
 
-A private-development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Storage reports the filesystem backing the app data directory, not arbitrary host disks. Lumo does not crawl the network or inspect external services.
+A private-development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Storage reports the filesystem backing the app data directory, not arbitrary host disks. The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
 
 ## Run in a fresh cloud workspace
 
@@ -20,7 +20,7 @@ Open `http://127.0.0.1:8080` from the same host. For the browser test, use `npx 
 
 Use the single-use code in `data/setup-code` from the server console to create the administrator. In Compose, open a private terminal on the Docker host and run `docker compose exec lumo cat /app/data/setup-code`. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. There is no password recovery UI yet.
 
-For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in is only for direct local development. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Avoid concurrent edits from multiple tabs; dashboard saves replace the complete document.
+For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in is only for direct local development. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Instance sign-in throttling is shared behind a proxy. Dashboard edits from current clients use If-Match: reload after a conflict. Avoid editing from old tabs; legacy saves still replace the complete document.
 
 ## Install an approved build
 

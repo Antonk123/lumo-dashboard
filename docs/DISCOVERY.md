@@ -1,0 +1,41 @@
+# Discovery and integrations
+
+Use **Discover → Import Homepage** with a local `services.yaml`, or connect an operator feed for the administrator. Both show a review list. Select the apps you want, then choose **Add**. No automatic writes, favorites or removals. URLs are matched after browser normalization and trimming a final slash. Deleting a shortcut makes it eligible again. New shortcuts are saved to the current account only. The optional feed and integration metrics are never sent to non-admin accounts.
+
+Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, no aliases). Only groups, names and HTTP(S) links are used. URL userinfo, query strings and fragments are excluded. Review hostnames and paths: if secrets are embedded in a name or path, do not import it. Treat supplied URLs as untrusted. Do not put credentials in any link or label. The logo picker uses 36 local [Simple Icons](https://simpleicons.org) marks. Names and trademarks belong to their owners. No logo CDN requests.
+
+## Optional operator feed
+
+No provider connection is required to run the app or tests. A separately managed, trusted operator can publish `discovery.json` in the data directory. Do **not** put a Docker socket, API key, network scanner or service configuration inside Lumo. Do not schedule automatic execution of code pulled from a development branch. Keep a reviewed copy of `tools/collector.py` on a trusted host. Use Python 3.11+ with `urllib3` 2.x; pin reviewed dependencies in your deployment. Keep the local configuration outside version control. Example with fictional names:
+
+```json
+{
+  "providers": {
+    "portainer": {"base":"https://containers.example.test", "env":"PORTAINER_READ_KEY", "endpoint":1},
+    "proxy": {"base":"https://proxy-admin.example.test", "env":"PROXY_READ_TOKEN", "suffix":"example.test"},
+    "plex": {"base":"https://media.example.test", "env":"PLEX_READ_TOKEN"},
+    "ha": {"base":"https://home.example.test", "env":"HOME_READ_TOKEN"},
+    "unifi": {"base":"https://router.example.test/proxy/network/integration/v1", "env":"NETWORK_READ_KEY"}
+  },
+  "links":[{"name":"Photos","url":"https://photos.example.test/","category":"Home"}],
+  "check":["https://photos.example.test/"],
+  "volumes":[{"name":"Media","path":"/srv/media"}]
+}
+```
+
+Remove unused providers. Use a protected operator environment and minimum necessary read permissions. Supply a valid bearer token for Nginx Proxy Manager; if your API uses expiring tokens, renew outside the collector. Set a UniFi site ID if you have multiple sites. Provider HTTPS is verified by default; `tlsName` can select an existing certificate name on a private HTTPS address. Do not opt into plain HTTP for credentials on untrusted networks. Only explicitly listed check URLs that are also in the catalog are requested, with no redirects or auth. Use safe read-only endpoints without side effects. An imported link cannot cause an HTTP probe.
+
+```sh
+python3 tools/test_collector.py
+python3 tools/collector.py /protected/collector.local.json /protected/output
+```
+
+Use a trusted directory not writable by the web process. Deliver the single generated file atomically as the app user, mode 0600, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes; the example CLI leaves the old feed in place on provider errors. For an alternative exporter, use the same schema with UTC milliseconds, at most 500 entries, three distinct disks and 512 KiB in total:
+
+```json
+{"version":1,"at":1700000000000,"apps":[{"name":"Photos","url":"https://photos.example.test/","category":"Home","source":"Proxy","status":"up"}],"metrics":{"streams":0,"plays":5,"clients":7,"devices":2,"lights":1,"entities":150,"version":"2026.1"},"disks":[{"name":"Media","free":4000000000,"total":8000000000}]}
+```
+
+Portainer discovers containers declaring `lumo.url` or `homepage.href`; use `lumo.name`, `homepage.name` or the container name. Add `overrides` keyed by container name with `name`, `url`, `category` or null to exclude. Ports alone do not describe a safe web UI. The proxy adapter accepts enabled, non-wildcard vhosts under the selected DNS suffix; overrides use the full hostname as key. Sources: `Proxy`, `Portainer`, `Homepage`, `Manual`.
+
+HTTP status: `up` = 2xx/3xx response, `protected` = 401/403, `down` = other status or connection failure. This does not prove a working login or a functioning backend. `running`/`stopped` describe a container only, `unknown` is not checked. Visible dashboards refresh every minute. After five minutes without a new sample the app hides provider metrics and marks status unknown. **Widgets** lets the admin add Plex session count, Home Assistant lights on (light entities, including groups), UniFi clients and storage. `plays` is optional 24-hour history; the bundled direct Plex provider reports active sessions only. Do not aggregate aliases of the same volume.

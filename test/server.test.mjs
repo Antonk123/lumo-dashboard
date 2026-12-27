@@ -30,13 +30,13 @@ test('health identifies this exact release, without caching or disclosing data',
 test('first-run display setting survives replacing the server; no raw HTML', async t => {
   const dir = await volume(t);
   const { createApp } = await import('../server.mjs');
-  const seed = await createApp(dir, 'a'.repeat(40), 'My <lab>');
+  const seed = await createApp(dir, 'a'.repeat(40), 'My <lab> $&');
   seed.close();
   const { url } = await start(t, dir);
   const res = await fetch(url);
   assert.equal(res.status, 200);
   const html = await res.text();
-  assert.match(html, /My &lt;lab&gt;/);
+  assert.match(html, /My &lt;lab&gt; \$&amp;/);
   assert.ok(html.includes(pkg.version));
   assert.ok(html.includes('Lumo'));
   assert.equal((await fetch(url + '/settings.json')).status, 404);

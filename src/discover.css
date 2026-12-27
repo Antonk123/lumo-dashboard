@@ -1,0 +1,362 @@
+.symbol.branded {
+  background-image: linear-gradient(145deg, #fff1, transparent 58%, #0001);
+  box-shadow:
+    inset 0 0 0 1px #fff3,
+    0 2px 6px #0001;
+}
+.symbol.branded svg {
+  stroke: none;
+  width: 62%;
+  height: 62%;
+}
+.brand-search,
+.inbox,
+.tabs,
+.feed-info,
+.source-filter,
+.file,
+.selection,
+.candidate,
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand-search {
+  margin: 4px 0 10px;
+}
+.logos {
+  max-height: 109px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin-bottom: 12px;
+  padding: 3px;
+  background: var(--tint);
+  border-radius: 12px;
+}
+.marked {
+  position: relative;
+  display: flex;
+}
+.signal {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #939cad;
+  vertical-align: 1px;
+  margin-right: 5px;
+}
+.signal[data-status='up'] {
+  background: #51cc88;
+}
+.signal[data-status='running'] {
+  background: #26b3ad;
+}
+.signal[data-status='protected'] {
+  background: #649fef;
+}
+.signal:is([data-status='down'], [data-status='stopped']) {
+  background: #ee766c;
+}
+.marked .signal {
+  position: absolute;
+  bottom: -2px;
+  right: -3px;
+  border: 2px solid var(--card);
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+.inbox {
+  margin: 14px 0 6px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 11px 16px;
+  min-height: 56px;
+  background: var(--panel);
+  backdrop-filter: blur(20px);
+}
+.inbox b {
+  margin-right: auto;
+}
+.inbox span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.inbox svg:first-child,
+.discover-btn {
+  color: var(--focus);
+}
+.inbox svg:first-child {
+  width: 24px;
+  height: 24px;
+}
+.sheet:has(.discover) {
+  width: min(580px, 100%);
+  padding-bottom: 0;
+}
+.discover {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.discover > * {
+  flex-shrink: 0;
+}
+.tabs {
+  gap: 4px;
+  background: var(--tint);
+  border-radius: 13px;
+  padding: 4px;
+}
+.tabs button {
+  flex: 1;
+  min-height: 38px;
+  color: var(--muted);
+}
+.tabs button[aria-pressed='true'] {
+  background: var(--card);
+  box-shadow: 0 2px 9px #0e162720;
+  color: var(--ink);
+}
+.feed-info,
+.selection {
+  justify-content: space-between;
+}
+.feed-info small {
+  display: block;
+}
+.feed-info b {
+  font-size: 18px;
+}
+.discover p {
+  font-size: 14px;
+}
+.source-filter {
+  gap: 4px;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.source-filter button {
+  white-space: nowrap;
+  min-height: 38px;
+  font-size: 13px;
+  flex-shrink: 0;
+  padding: 0 10px;
+}
+.source-filter button[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--line);
+}
+.file {
+  border: 1px dashed var(--line);
+  color: var(--focus);
+  position: relative;
+  min-height: 54px;
+  border-radius: 12px;
+  flex-direction: row;
+  justify-content: center;
+  cursor: pointer;
+}
+.file input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  cursor: pointer;
+}
+.file:focus-within {
+  outline: 2px solid var(--focus);
+}
+.find {
+  position: relative;
+}
+.find svg {
+  position: absolute;
+  left: 13px;
+  top: 14px;
+  color: var(--muted);
+}
+.find input {
+  padding-left: 42px;
+}
+.candidates {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-height: 42svh;
+}
+.candidate {
+  justify-content: flex-start;
+  text-align: left;
+  padding: 10px;
+  gap: 13px;
+  min-height: 78px;
+  border: 1px solid transparent;
+  width: 100%;
+  height: auto;
+}
+.candidate:focus-visible {
+  outline-offset: -3px;
+}
+.candidate[aria-pressed='true'] {
+  background: var(--tint);
+  border-color: var(--focus);
+}
+.candidate .details {
+  min-width: 0;
+  margin-right: auto;
+}
+.details b,
+.details small {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.details small {
+  font-size: 12px;
+}
+.pick {
+  border-radius: 50%;
+  width: 29px;
+  height: 29px;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  justify-content: center;
+}
+.candidate[aria-pressed='true'] .pick {
+  background: var(--button);
+  color: #152742;
+}
+.selection {
+  border-top: 1px solid var(--line);
+  padding: 12px 0 16px;
+  background: var(--card);
+}
+.discover > :last-child:not(.selection) {
+  padding-bottom: 12px;
+}
+.discover .candidate .symbol {
+  width: 41px;
+  height: 41px;
+}
+.widget-ha > span,
+.widget-unifi > span,
+.widget-plex > span {
+  line-height: 1.08;
+}
+.stat.widget-ha strong,
+.stat.widget-plex strong,
+.stat.widget-unifi strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sheet:has(.discover) {
+  max-height: calc(100dvh - 40px);
+}
+@media (max-width: 760px) {
+  .sheet:has(.discover) {
+    max-height: calc(100dvh - 32px - env(safe-area-inset-top));
+    width: 100%;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .inbox {
+    padding: 9px 10px;
+    min-height: 48px;
+    gap: 7px;
+  }
+  .inbox span {
+    font-size: 12px;
+  }
+  .inbox b {
+    font-size: 13px;
+  }
+  .discover-btn span {
+    display: none;
+  }
+  .discover-btn {
+    padding: 0;
+    width: 40px;
+  }
+  .discover .candidate {
+    padding: 8px;
+    gap: 9px;
+  }
+  .candidate .details {
+    font-size: 14px;
+  }
+  .discover {
+    gap: 8px;
+  }
+  .discover p {
+    font-size: 13px;
+  }
+  .selection {
+    padding: 9px 0 12px;
+  }
+  .source-filter button {
+    font-size: 12px;
+  }
+  .tabs button {
+    min-height: 37px;
+  }
+  .feed-info b {
+    font-size: 16px;
+  }
+  .stat.widget-ha > span {
+    font-size: 11px;
+  }
+  .stat.widget-ha strong,
+  .stat.widget-plex strong,
+  .stat.widget-unifi strong {
+    font-size: 20px;
+  }
+  .stat.widget-ha strong em,
+  .stat.widget-plex strong em,
+  .stat.widget-unifi strong em {
+    font-size: 11px;
+  }
+}
+@media (max-height: 670px) {
+  .discover {
+    display: block;
+    min-height: auto;
+  }
+  .discover > * {
+    margin-bottom: 8px;
+  }
+  .discover .candidates {
+    max-height: none;
+    overflow: visible;
+  }
+  .selection {
+    position: sticky;
+    bottom: 0;
+    margin: 0;
+  }
+  .sheet:has(.discover) {
+    scroll-padding-bottom: 70px;
+  }
+}
+@media (max-width: 360px) {
+  .controls {
+    gap: 0;
+  }
+  .controls .add {
+    padding-inline: 7px;
+  }
+  .inbox span {
+    font-size: 11px;
+  }
+  .candidate .symbol {
+    max-width: 35px;
+    max-height: 35px;
+  }
+}

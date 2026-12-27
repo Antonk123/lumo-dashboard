@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { discovery } from './discovery.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import cookie from '@fastify/cookie';
@@ -76,7 +77,7 @@ function validApp(app) {
   );
 }
 
-const widgetIds = new Set(['apps', 'favorites', 'system', 'storage', 'clock']);
+const widgetIds = new Set(['apps', 'favorites', 'system', 'storage', 'clock', 'plex', 'ha', 'unifi']);
 function validSelection(items, allowed, limit) {
   return (
     Array.isArray(items) &&
@@ -95,7 +96,7 @@ function validDashboard(body) {
     ids.size === apps.length &&
     ['dark', 'light', 'system'].includes(theme) &&
     validSelection(favorites, ids, 8) &&
-    validSelection(widgets, widgetIds, 5)
+    validSelection(widgets, widgetIds, widgetIds.size)
   );
 }
 
@@ -111,6 +112,10 @@ function initialize(db, codePath) {
     CREATE TABLE IF NOT EXISTS dashboards (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       data TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS integration_layouts (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      widgets TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash BLOB PRIMARY KEY,
@@ -265,24 +270,72 @@ export async function registerApi(app, directory, metrics) {
 
       if (metrics) api.get('/metrics', { preHandler: authenticate }, metrics);
 
-      api.get('/dashboard', { preHandler: authenticate }, async (request) => {
-        const row = db.prepare('SELECT data FROM dashboards WHERE user_id = ?').get(request.lumoUser.id);
-        return row
-          ? JSON.parse(row.data)
-          : {
-              apps: [],
-              favorites: [],
-              widgets: ['apps', 'favorites', 'system'],
-              theme: 'dark',
-            };
+      api.get('/discovery', { preHandler: authenticate }, async (request, reply) => {
+        if (request.lumoUser.role !== 'admin') return reply.code(403).send({ error: 'Admin required.' });
+        return discovery(directory);
       });
-
+      const isBase = (k) => !['plex', 'ha', 'unifi'].includes(k);
+      function dashboard(id, extended = true) {
+        const row = db.prepare('SELECT data FROM dashboards WHERE user_id = ?').get(id);
+        const doc = row
+          ? JSON.parse(row.data)
+          : { apps: [], favorites: [], widgets: ['apps', 'favorites', 'system'], theme: 'dark' };
+        if (extended && row) {
+          const layout = db.prepare('SELECT widgets FROM integration_layouts WHERE user_id = ?').get(id);
+          if (layout) {
+            const full = JSON.parse(layout.widgets);
+            // Honor a new base layout saved while running the previous image.
+            if (JSON.stringify(full.filter(isBase)) === JSON.stringify(doc.widgets)) doc.widgets = full;
+          }
+        }
+        return doc;
+      }
+      const tag = (id, doc) =>
+        '"' +
+        createHash('sha256')
+          .update(JSON.stringify([id, doc]))
+          .digest('hex') +
+        '"';
+      api.get('/dashboard', { preHandler: authenticate }, async (request, reply) => {
+        const doc = dashboard(request.lumoUser.id, request.query.layout === '2');
+        reply.header('ETag', tag(request.lumoUser.id, doc));
+        return doc;
+      });
       api.put('/dashboard', { preHandler: authenticate }, async (request, reply) => {
         if (!validDashboard(request.body)) return reply.code(400).send({ error: 'Invalid dashboard.' });
-        db.prepare(
-          `INSERT INTO dashboards (user_id, data) VALUES (?, ?)
-        ON CONFLICT(user_id) DO UPDATE SET data = excluded.data`,
-        ).run(request.lumoUser.id, JSON.stringify(request.body));
+        const id = request.lumoUser.id;
+        const widgets = request.body.widgets;
+        const legacy = widgets.filter(isBase);
+        if (legacy.length !== widgets.length && request.lumoUser.role !== 'admin')
+          return reply.code(403).send({ error: 'Admin required.' });
+        // Synchronous compare + write, including the rollback-safe v0.1 projection.
+        db.exec('BEGIN IMMEDIATE');
+        try {
+          const prior = dashboard(id);
+          const match = request.headers['if-match'];
+          if (
+            match !== undefined
+              ? match !== tag(id, prior)
+              : prior.widgets.some((k) => !isBase(k)) || legacy.length !== widgets.length
+          ) {
+            db.exec('ROLLBACK');
+            return reply.code(412).send({ error: 'Your dashboard changed. Reload before saving.' });
+          }
+          db.prepare(
+            `INSERT INTO dashboards (user_id, data) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET data = excluded.data`,
+          ).run(id, JSON.stringify({ ...request.body, widgets: legacy }));
+          if (legacy.length !== widgets.length) {
+            db.prepare(
+              `INSERT INTO integration_layouts (user_id,widgets) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET widgets=excluded.widgets`,
+            ).run(id, JSON.stringify(widgets));
+          } else db.prepare('DELETE FROM integration_layouts WHERE user_id=?').run(id);
+          db.exec('COMMIT');
+        } catch (error) {
+          if (db.isTransaction) db.exec('ROLLBACK');
+          throw error;
+        }
+        reply.header('ETag', tag(id, request.body));
         return request.body;
       });
     },

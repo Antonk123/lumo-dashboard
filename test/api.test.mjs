@@ -1,6 +1,7 @@
 import { test } from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -306,4 +307,82 @@ test('unknown API paths get safe JSON errors without echoing the URL', async (t)
   const response = await f.get('not-a-route?example=untrusted');
   denied(response, 404);
   assert.ok(!response.body.includes('untrusted'));
+});
+
+test('discovery is admin-only and read-only; never forwards provider options or stale status', async (t) => {
+  const f = await fixture(t),
+    cookie = cookieOf(await f.setup());
+  denied(await f.get('discovery'), 401);
+  const member = await addMember(f, cookie);
+  denied(await f.get('discovery', cookieOf(await f.send('login', member))), 403);
+  const read = async () => (await f.get('discovery', cookie)).json();
+  assert.equal((await read()).state, 'missing');
+  const file = join(f.dir, 'discovery.json');
+  const data = {
+    version: 1,
+    at: Date.now(),
+    apps: [
+      {
+        name: 'Plex',
+        url: 'https://movies.example.test',
+        source: 'Proxy',
+        category: 'Media',
+        status: 'up',
+        privateField: 'ignored',
+      },
+      { name: 'Unsafe', url: 'https://app.example.test/?token=ignored', source: 'Homepage' },
+      { name: 'Plex', url: 'https://movies.example.test/', source: 'Portainer', status: 'running' },
+      { name: 'Other', url: 'javascript:void(0)', source: 'Portainer' },
+    ],
+    metrics: { streams: 0, plays: 3, clients: 24, lights: 2, version: '2026.1', ignored: true },
+    disks: [
+      { name: 'Media', free: 0, total: 200, secret: 'ignored' },
+      { name: 'Bad', free: 300, total: 100 },
+    ],
+  };
+  await writeFile(file, JSON.stringify(data));
+  const value = await read();
+  assert.equal(value.state, 'fresh');
+  assert.equal(value.apps.length, 1);
+  assert.equal(value.apps[0].status, 'up');
+  assert.deepEqual(value.apps[0].sources, ['Proxy', 'Portainer']);
+  assert.equal(value.metrics.streams, 0);
+  assert.equal(value.disks.length, 1);
+  assert.equal(value.disks[0].free, 0);
+  assert.ok(!JSON.stringify(value).includes('ignored'));
+  assert.deepEqual((await f.get('dashboard', cookie)).json(), defaults);
+  data.at -= 600000;
+  await writeFile(file, JSON.stringify(data));
+  const stale = await read();
+  assert.equal(stale.state, 'stale');
+  assert.equal(stale.apps[0].status, 'unknown');
+  assert.deepEqual(stale.metrics, {});
+  assert.deepEqual(stale.disks, []);
+  await writeFile(file, 'not json');
+  assert.equal((await read()).state, 'invalid');
+  await writeFile(file, ' '.repeat(524289));
+  assert.equal((await read()).state, 'invalid');
+});
+test('integration widgets survive a restart and stale writes cannot replace a dashboard', async (t) => {
+  const f = await fixture(t),
+    cookie = cookieOf(await f.setup());
+  const original = await f.get('dashboard', cookie),
+    tag = original.headers.etag;
+  assert.ok(tag);
+  const changed = {
+    ...defaults,
+    widgets: ['plex', 'ha', 'unifi', 'storage', 'clock', 'apps', 'system', 'favorites'],
+  };
+  const saved = await f.send('dashboard', changed, { cookie, 'if-match': tag });
+  assert.equal(saved.statusCode, 200);
+  assert.notEqual(saved.headers.etag, tag);
+  denied(await f.send('dashboard', defaults, { cookie, 'if-match': tag }), 412);
+  await f.restart();
+  assert.deepEqual((await f.get('dashboard?layout=2', cookie)).json(), changed);
+  const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'), { readOnly: true });
+  const legacy = JSON.parse(db.prepare('SELECT data FROM dashboards').get().data);
+  db.close();
+  assert.deepEqual(legacy.widgets, ['storage', 'clock', 'apps', 'system', 'favorites']);
+  assert.deepEqual((await f.get('dashboard', cookie)).json(), legacy);
+  denied(await f.send('dashboard', defaults, { cookie }), 412);
 });
