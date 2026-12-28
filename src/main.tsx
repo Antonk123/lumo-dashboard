@@ -55,6 +55,7 @@ import { Brand, brandIds, brandName, identify } from './library';
 import { Discover, StatusMark, fresh, keyFor, suggested, type Feed } from './discover';
 import { WidgetStudio } from './WidgetStudio';
 import { WidgetDeck } from './WidgetDeck';
+import { Attention } from './Attention';
 import { GroupEditor } from './Groups';
 import { FolderPlus, Compass } from 'lucide-react';
 
@@ -659,6 +660,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
           <>
             {home && (
               <>
+                {admin && <Attention active={!panel} />}
                 <div className="clock">
                   <div>{localTime(now)}</div>
                   <p>{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</p>

@@ -10,6 +10,14 @@ Choose **Select drives** on the card. **Automatic** shows the app data filesyste
 
 Set the warning threshold as a percentage of *free* space. Choose **Save changes** when editing from the card, or **Apply** and then **Save widgets** when editing through the library. Your other cards and other users' selections stay separate.
 
+## Needs attention
+
+On the administrator’s home screen, choose the monitors, volumes and backup jobs you want to watch. The list starts empty; saving a watchlist does not edit monitors, widgets or notifications. Removing a check from the list does not remove its source. Regular accounts never receive the watchlist or its data. A selected item remains identifiable even when it disappears from a later snapshot.
+
+A monitor can report **Down** or **OK**. **Warning** means a selected volume is below its free-space threshold or PBS reports a failed backup job in the last 24 hours. If a volume appears on multiple Storage cards, the watchlist uses the first explicitly configured card that includes it, otherwise 15%. Capacity is not hardware health. A successful backup is not a tested restore. No completed jobs means unknown, not healthy. An old snapshot is **Stale data**, not evidence of an outage. The displayed time is the collection snapshot time, not the exact monitor heartbeat or time an outage began. Source links are shown only for unambiguous destinations already published by the operator. Lumo never requests them from the server.
+
+If the optional [Hermes handoff](HERMES-HANDOFF.md) is installed, **Ask Hermes** lets you review and queue one explicitly selected check. A queue receipt is not an agent reply. Read the reply in Lumo once the worker returns it. The handoff does not make changes to any service.
+
 ## Optional operator data
 
 All measurement fields below are optional extensions of the [discovery snapshot](DISCOVERY.md). Use a trusted local exporter; the application does not contact providers or need privileged mounts. The example Python collector exports the basic counters and volumes. The extended sources require an operator adapter. No credentials, URLs in labels, client names, personal sensor identifiers, monitor messages, titles or session records. Keep the **entire** feed under 512 KiB. An out-of-date feed loses its readings after five minutes. Omit a failed source instead of carrying old readings into a new snapshot.

@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { discovery } from './discovery.mjs';
+import { registerAttention } from './attention.mjs';
 import {
   isBase,
   memberCard,
@@ -307,6 +308,7 @@ export async function registerApi(app, directory, metrics) {
         if (version !== '3') return doc;
         return { ...doc, ...reconcile(doc, savedLayout(id), role) };
       }
+      registerAttention(api, directory, authenticate, (user) => dashboard(user, '3').cards);
       function saveDashboard({ id, role }, prior, doc, layout) {
         const legacy = doc.widgets.filter(isBase);
         db.prepare(

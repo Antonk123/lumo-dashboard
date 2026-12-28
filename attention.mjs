@@ -1,0 +1,214 @@
+import { randomUUID } from 'node:crypto';
+import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync,
+  renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { discovery } from './discovery.mjs';
+
+const WATCHLIST = 'attention-watchlist.json';
+const MAX_CHECKS = 24;
+const RUN_EXPIRY = 10 * 60_000;
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const isUuid = value => typeof value === 'string' && UUID.test(value);
+const KEY = /^(?:(?:monitor|disk):[A-Za-z0-9_-]{1,64}|backup)$/;
+const isKey = key => typeof key === 'string' && KEY.test(key);
+const sourceFor = key => key === 'backup' ? 'Proxmox Backup Server' : key.startsWith('monitor:') ? 'Uptime Kuma' : 'Storage collector';
+const rank = { down: 0, warning: 1, stale: 2, unknown: 3, ok: 4 };
+const backup = { key: 'backup', label: 'Backup jobs', source: sourceFor('backup') };
+const validLabel = label => typeof label === 'string' && label.trim() && label.length <= 64 &&
+  !/[\x00-\x1f\x7f]/.test(label) && label.isWellFormed();
+const validSelection = keys => Array.isArray(keys) && keys.length <= MAX_CHECKS && keys.every(isKey) && new Set(keys).size === keys.length;
+
+// A small bounded file read: an absent file and malformed existing data are distinct.
+function readJson(path, limit = 16384) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.uid !== process.getuid() || st.nlink !== 1 || st.size > limit || (st.mode & 0o077)) return null;
+    const bytes = Buffer.alloc(st.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const n = readSync(fd, bytes, length, bytes.length - length, length);
+      if (!n) break;
+      length += n;
+    }
+    return length === st.size ? JSON.parse(bytes.subarray(0, length).toString('utf8')) : null;
+  } catch (e) {
+    return e.code === 'ENOENT' ? undefined : null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function writeJson(dir, name, value) {
+  const temp = join(dir, '.attention-' + randomUUID());
+  const fd = openSync(temp, 'wx', 0o600);
+  let moved = false;
+  try {
+    try {
+      writeFileSync(fd, JSON.stringify(value) + '\n');
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    renameSync(temp, join(dir, name));
+    moved = true;
+    const parent = openSync(dir, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try { fsyncSync(parent); } finally { closeSync(parent); }
+  } finally {
+    if (!moved) unlinkSync(temp);
+  }
+}
+
+function selected(directory) {
+  const doc = readJson(join(directory, WATCHLIST));
+  if (doc === undefined) return [];
+  if (doc?.version !== 1 || !Array.isArray(doc.items) || !validSelection(doc.items.map(x => x?.key)) ||
+    !doc.items.every(item => validLabel(item.label))) return null;
+  return doc.items;
+}
+
+const metadata = ({ key, label }) => ({ key, label, source: sourceFor(key) });
+function sources(feed) {
+  const catalog = [
+    ...(feed.monitors ?? []).map(m => ({ key: 'monitor:' + m.id, label: m.name, monitor: m })),
+    ...(feed.disks ?? []).map(d => ({ key: 'disk:' + d.id, label: d.name, disk: d })),
+    ...(Number.isSafeInteger(feed.stats?.backupOk) && Number.isSafeInteger(feed.stats?.backupFailed)
+      ? [backup] : []),
+  ];
+  return new Map(catalog.filter(x => isKey(x.key) && validLabel(x.label)).map(x => [x.key, x]));
+}
+
+function sourceUrl(source, apps) {
+  // Reuse a unique operator-approved catalogue destination. Never follow it from the server.
+  const matches = apps.filter(a => a.name.toLowerCase() === source.toLowerCase());
+  return matches.length === 1 ? matches[0].url : null;
+}
+
+const pct = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
+function storageWarning(cards, id) {
+  const matching = cards?.find(card => card.type === 'storage' && card.drives?.some(slot => slot.id === id));
+  return matching?.threshold ?? 15;
+}
+
+function check(item, actual, feed, cards) {
+  const entry = metadata(actual ?? item);
+  const url = sourceUrl(entry.source, feed.apps);
+  const withStatus = (state, summary, at = feed.at) => ({ ...entry, state, summary, at, url });
+  if (feed.state === 'stale') return withStatus('stale', 'No fresh discovery snapshot');
+  if (!actual) return withStatus('unknown', 'No reading in the current snapshot', null);
+  if (actual.monitor) {
+    if (actual.monitor.state === 'down') return withStatus('down', 'Monitor reports down');
+    if (actual.monitor.state === 'up') return withStatus('ok', 'Monitor reports up');
+    return withStatus('unknown', 'Monitor state is unconfirmed');
+  }
+  if (actual.disk) {
+    const { id, free, total } = actual.disk;
+    const limit = storageWarning(cards, id);
+    const ratio = 100 * (free / total);
+    return withStatus(ratio < limit ? 'warning' : 'ok', `${pct.format(ratio)}% free · warns below ${limit}%`);
+  }
+  const { backupOk: ok, backupFailed: failed } = feed.stats;
+  if (failed > 0) return withStatus('warning', `${failed} backup ${failed === 1 ? 'job failed' : 'jobs failed'} in the last 24h`);
+  if (ok > 0) return withStatus('ok', `${ok} successful backup ${ok === 1 ? 'job' : 'jobs'} in the last 24h · no failures reported`);
+  return withStatus('unknown', 'No completed backup jobs reported', null);
+}
+
+function collect(feed, items, cards) {
+  const current = sources(feed);
+  const known = new Map(current);
+  for (const item of items) if (!known.has(item.key)) known.set(item.key, item);
+  return {
+    selected: items.map(x => x.key),
+    available: [...known.values()].map(metadata),
+    checks: items.map(item => check(item, current.get(item.key), feed, cards)).sort((a,b) => rank[a.state]-rank[b.state]),
+  };
+}
+
+const epoch = n => Number.isSafeInteger(n) && n > 0 && n < 8.64e15;
+function spool(directory, now) {
+  const dir = join(directory, 'attention-hermes');
+  try {
+    const st = lstatSync(dir);
+    if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o777) !== 0o700) return {};
+  } catch {
+    return {};
+  }
+  const heartbeat = readJson(join(dir, 'heartbeat.json'), 256);
+  const ready = heartbeat?.version === 1 && isUuid(heartbeat.generation) && epoch(heartbeat.at) && heartbeat.at <= now + 30_000 &&
+    now - heartbeat.at < 150_000;
+  const generation = ready ? heartbeat.generation : null;
+  const event = readJson(join(dir, 'request.json'), 4096);
+  if (event === undefined) return { dir, ready, generation };
+  if (event?.version !== 1 || !isUuid(event.id) || !isUuid(event.generation) || !isKey(event.key) ||
+      !epoch(event.queuedAt) || event.queuedAt > now + 30_000) return { dir, ready: false };
+  const result = readJson(join(dir, 'result.json'), 32768);
+  const job = { id: event.id, key: event.key, state: 'queued' };
+  if (result?.version === 1 && result.id === job.id) {
+    if (result.state === 'failed') job.state = 'failed';
+    if (result.state === 'completed' && typeof result.answer === 'string' && result.answer.trim() &&
+        result.answer.length <= 4000 && result.answer.isWellFormed() && !/[\x00-\x08\x0b-\x1f\x7f]/.test(result.answer)) {
+      job.state = 'completed';
+      job.answer = result.answer;
+    }
+  }
+  if (job.state === 'queued' && now - event.queuedAt >= RUN_EXPIRY) job.state = 'failed';
+  return { dir, ready, generation, queuedAt: event.queuedAt, job };
+}
+
+function reportLabel(check) {
+  // Only short display names. Never forward a URI, configuration string or a long token.
+  const label = check.label.trim();
+  return /^[\p{L}\p{M}\p{N} ()_·–-]{1,64}$/u.test(label) && !/[A-Za-z0-9_-]{20}/.test(label)
+    ? label : check.key === 'backup' ? 'Backup jobs' : check.key.startsWith('monitor:') ? 'Selected monitor' : 'Selected volume';
+}
+
+export function registerAttention(api, directory, authenticate, getCards) {
+  const preHandler = [authenticate, async (request, reply) => {
+    if (request.lumoUser?.role !== 'admin') return reply.code(403).send({ error: 'Admin required.' });
+  }];
+  const view = (request, feed, items) => {
+    const worker = spool(directory, Date.now());
+    return { ...collect(feed, items, getCards(request.lumoUser)), agentAvailable: worker.ready === true, job: worker.job ?? null };
+  };
+  api.get('/attention', { preHandler }, async (request, reply) => {
+    const feed = await discovery(directory);
+    const items = selected(directory);
+    if (!items) return reply.code(503).send({ error: 'Unable to read watchlist.' });
+    return view(request, feed, items);
+  });
+  api.put('/attention', { preHandler, bodyLimit: 3072 }, async (request, reply) => {
+    if (!request.body || Object.keys(request.body).length !== 1 || !validSelection(request.body.selected))
+      return reply.code(400).send({ error: 'Invalid watchlist.' });
+    const feed = await discovery(directory);
+    const prior = selected(directory);
+    if (!prior) return reply.code(503).send({ error: 'Unable to read watchlist.' });
+    const known = new Map(collect(feed, prior, []).available.map(x => [x.key, x.label]));
+    if (!request.body.selected.every(id => known.has(id)))
+      return reply.code(400).send({ error: 'Select checks from the current catalogue.' });
+    const items = request.body.selected.map(key => ({ key, label: known.get(key) }));
+    writeJson(directory, WATCHLIST, { version: 1, items });
+    return view(request, feed, items);
+  });
+  api.post('/attention/hermes', { preHandler, bodyLimit: 256 }, async (request, reply) => {
+    const body = request.body;
+    if (!body || Object.keys(body).length !== 1 || !isKey(body.key))
+      return reply.code(400).send({ error: 'Select one check.' });
+    const feed = await discovery(directory);
+    const items = selected(directory);
+    if (!items) return reply.code(503).send({ error: 'Unable to read watchlist.' });
+    const check = collect(feed, items, getCards(request.lumoUser)).checks.find(x => x.key === body.key);
+    if (!check) return reply.code(404).send({ error: 'Check not in the watchlist.' });
+    // No await from state read to atomic publish, so simultaneous requests on the
+    // single Lumo instance cannot admit two jobs. Do not retry unconfirmed runs.
+    const now = Date.now(), worker = spool(directory, now);
+    if (!worker.ready) return reply.code(503).send({ error: 'Hermes is not connected.' });
+    if (worker.job?.state === 'queued') return reply.code(409).send({ error: 'A request is already in progress.' });
+    if (worker.queuedAt && now - worker.queuedAt < 30_000)
+      return reply.code(429).send({ error: 'Wait before sending another check.' });
+    const { key, source, state, summary, at } = check;
+    const id = randomUUID();
+    writeJson(worker.dir, 'request.json', { version:1, id, generation:worker.generation, key, label:reportLabel(check), source, state, summary, at, queuedAt:now });
+    return reply.code(202).send({ job: { id, key, state: 'queued' } });
+  });
+}
