@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import Fastify from 'fastify';
 import { registerApi } from '../api.mjs';
 
@@ -27,7 +27,7 @@ async function fixture(t) {
   const send = (url, payload, headers = {}, remoteAddress = '127.0.0.1') =>
     app.inject({
       remoteAddress,
-      method: url === 'dashboard' ? 'PUT' : 'POST',
+      method: ['dashboard', 'attention'].includes(url) ? 'PUT' : 'POST',
       url: '/api/' + url,
       payload,
       headers: { host: 'lumo.example', 'x-lumo': '1', 'content-type': 'application/json', ...headers },
@@ -63,6 +63,116 @@ function denied(res, status) {
   assert.equal(typeof res.json().error, 'string');
   assert.ok(res.json().error.length > 0);
 }
+
+const watchMonitor = { id: 'm1', name: 'Media main', state: 'down', day: { up: 0, down: 1, bars: 'd'.repeat(24) } };
+watchMonitor.week = watchMonitor.day;
+const watchDisk = { id: 'v1', name: 'Media volume', free: 9, total: 100 };
+async function watchFeed(f, data = {}) {
+  return writeFile(join(f.dir, 'discovery.json'), JSON.stringify({
+    version: 1, at: Date.now(), apps: [], monitors: [watchMonitor], disks: [watchDisk],
+    stats: { backupOk: 7, backupFailed: 1, backupAt: Date.now() - 1000 }, ...data,
+  }));
+}
+
+test('attention is private and opt-in; its watchlist survives restart independently of the dashboard', async (t) => {
+  const f = await fixture(t), owner = cookieOf(await f.setup());
+  const member = cookieOf(await f.send('login', await addMember(f, owner)));
+  await watchFeed(f);
+  denied(await f.get('attention'), 401);
+  denied(await f.get('attention', member), 403);
+  denied(await f.send('attention', { selected: [] }, { cookie: member }), 403);
+  const initial = await f.get('attention', owner);
+  assert.equal(initial.statusCode, 200);
+  assert.deepEqual(initial.json().selected, []);
+  assert.deepEqual(initial.json().checks, []);
+  assert.equal(initial.json().available.length, 3);
+  assert.equal(initial.json().agentAvailable, false);
+  const dashboard = (await f.get('dashboard?layout=3', owner)).body;
+  const selected = ['backup', 'disk:v1', 'monitor:m1'];
+  const save = await f.send('attention', { selected }, { cookie: owner });
+  assert.equal(save.statusCode, 200);
+  assert.deepEqual(save.json().checks.map(c => [c.key, c.state]), [['monitor:m1', 'down'], ['backup', 'warning'], ['disk:v1', 'warning']]);
+  denied(await f.send('attention', { selected: [...selected, 'monitor:m1'] }, { cookie: owner }), 400);
+  denied(await f.send('attention', { selected: ['monitor:unlisted'] }, { cookie: owner }), 400);
+  await f.restart();
+  assert.deepEqual((await f.get('attention', owner)).json().selected, selected);
+  assert.equal((await f.get('dashboard?layout=3', owner)).body, dashboard);
+});
+
+test('attention separates stale and missing observations from failures and does not lose watchlist IDs', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  await watchFeed(f);
+  const selected = ['monitor:m1', 'disk:v1', 'backup'];
+  assert.equal((await f.send('attention', { selected }, { cookie })).statusCode, 200);
+  await watchFeed(f, { at: Date.now() - 600000 });
+  const stale = (await f.get('attention', cookie)).json();
+  assert.deepEqual(stale.selected, selected);
+  assert.deepEqual(stale.checks.map(c=>c.state), ['stale','stale','stale']);
+  assert.equal(stale.checks[0].label, 'Media main');
+  await watchFeed(f, { monitors: [], disks: [], stats: {} });
+  const missing = (await f.get('attention', cookie)).json();
+  assert.deepEqual(missing.checks.map(c=>c.state), ['unknown','unknown','unknown']);
+  assert.equal(missing.checks[0].at, null);
+  await watchFeed(f, { stats: { backupOk: 0, backupFailed: 0 }, disks: [{ ...watchDisk, free: 0 }] });
+  const next = (await f.get('attention', cookie)).json();
+  assert.equal(next.checks.find(c=>c.key==='backup').state,'unknown');
+  assert.equal(next.checks.find(c=>c.key==='disk:v1').state,'warning');
+});
+
+test('attention Hermes requires active local worker, owner and a watched check; duplicate submissions produce one request', async t => {
+  const f = await fixture(t), owner = cookieOf(await f.setup());
+  const member = cookieOf(await f.send('login', await addMember(f, owner)));
+  await watchFeed(f, { apps: [{ name: 'Uptime Kuma', url: 'https://kuma.example.test/', source: 'Manual' }] });
+  const selection = await f.send('attention', { selected: ['monitor:m1'] }, { cookie: owner });
+  assert.equal(selection.statusCode, 200);
+  assert.equal(selection.json().checks[0].url, 'https://kuma.example.test/');
+  const request = { key: 'monitor:m1' }, dir = join(f.dir, 'attention-hermes');
+  const submit = (body, headers = { cookie: owner }) => f.send('attention/hermes', body, headers);
+  denied(await submit(request, {}), 401);
+  denied(await submit(request, { cookie: member }), 403);
+  denied(await submit(request), 503);
+  await mkdir(dir, { mode: 0o700 });
+  const generation = randomUUID();
+  await writeFile(join(dir, 'heartbeat.json'), JSON.stringify({ version: 1, generation, at: Date.now() - 300000 }), { mode: 0o600 });
+  denied(await submit(request), 503);
+  await writeFile(join(dir, 'heartbeat.json'), JSON.stringify({ version: 1, at: Date.now() }), { mode: 0o600 });
+  denied(await submit(request), 503);
+  await writeFile(join(dir, 'heartbeat.json'), JSON.stringify({ version: 1, generation, at: Date.now() }), { mode: 0o600 });
+  denied(await submit({ key: 'disk:v1' }), 404);
+  denied(await submit({ ...request, prompt: 'arbitrary text' }), 400);
+  denied(await submit(request, { cookie: owner, origin: 'https://another.example.test' }), 403);
+  const replies = await Promise.all([submit(request), submit(request)]);
+  assert.deepEqual(replies.map(r=>r.statusCode).sort(), [202,409]);
+  const job = replies.find(r=>r.statusCode===202).json().job;
+  assert.equal(job.state, 'queued');
+  const event = JSON.parse(await readFile(join(dir,'request.json'), 'utf8'));
+  assert.deepEqual(Object.keys(event).sort(), ['at','generation','id','key','label','queuedAt','source','state','summary','version']);
+  assert.equal(event.generation, generation);
+  assert.equal(event.id, job.id);
+  assert.equal(event.label, 'Media main');
+  assert.ok(!JSON.stringify(event).includes('example.test'));
+  assert.equal((await stat(join(dir, 'request.json'))).mode & 0o777, 0o600);
+  await f.restart();
+  await writeFile(join(dir, 'result.json'), JSON.stringify({version:1,id:randomBytes(16).toString('hex'),state:'completed',answer:'Mismatched'}), { mode: 0o600 });
+  assert.equal((await f.get('attention', owner)).json().job.state, 'queued');
+  await writeFile(join(dir, 'result.json'), JSON.stringify({version:1,id:event.id,state:'completed',answer:'Verify the monitor.'}), { mode: 0o600 });
+  assert.deepEqual((await f.get('attention', owner)).json().job, {...job,state:'completed',answer:'Verify the monitor.'});
+  denied(await submit(request), 429);
+});
+
+test('attention Hermes ignores a linked spool directory and does not create it on behalf of the worker', async t => {
+  const f=await fixture(t), cookie=cookieOf(await f.setup());
+  await watchFeed(f);
+  assert.equal((await f.send('attention', {selected:['monitor:m1']}, {cookie})).statusCode, 200);
+  const target=join(f.dir,'other');
+  await mkdir(target,{mode:0o700});
+  await writeFile(join(target,'heartbeat.json'),JSON.stringify({version:1,generation:randomUUID(),at:Date.now()}),{mode:0o600});
+  await symlink(target,join(f.dir,'attention-hermes'));
+  const info=(await f.get('attention',cookie)).json();
+  assert.equal(info.agentAvailable,false);
+  denied(await f.send('attention/hermes',{key:'monitor:m1'},{cookie}),503);
+  await assert.rejects(stat(join(target,'request.json')), {code:'ENOENT'});
+});
 
 test('only the operator code enrolls one admin and issues a durable, opaque session', async (t) => {
   const f = await fixture(t);
