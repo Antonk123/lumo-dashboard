@@ -135,12 +135,17 @@ def snapshot(apps, metrics, disks):
     if re.fullmatch(r"[0-9][0-9.]{1,22}", str(metrics.get("version"))):
         counts["version"] = str(metrics["version"])
     usage = [
-        {"name": d["name"][:32], "free": d["free"], "total": d["total"]}
-        for d in disks[:3]
+        {
+            "name": d["name"][:32], "free": d["free"], "total": d["total"],
+            **({"id": d["id"]} if "id" in d else {}),
+        }
+        for d in disks[:64]
         if type(d.get("free")) is int
         and type(d.get("total")) is int
         and 0 <= d["free"] <= d["total"]
         and d["total"] > 0
+        and ("id" not in d or (isinstance(d["id"], str) and d["id"] != "local"
+             and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", d["id"])))
     ]
     result = []
     for a in apps:
@@ -300,6 +305,7 @@ def collect(config, secrets):
         disks.append(
             {
                 "name": row["name"],
+                **({"id": row["id"]} if "id" in row else {}),
                 "free": disk.f_frsize * disk.f_bavail,
                 "total": disk.f_frsize * disk.f_blocks,
             }

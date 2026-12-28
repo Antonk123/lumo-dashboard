@@ -1,4 +1,5 @@
 // No user-supplied address is ever fetched by this application. The operator owns the feed.
+import { createHash } from 'node:crypto';
 import { constants as fs } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -11,6 +12,101 @@ function text(v, n) {
 }
 function nonnegative(v) {
   return Number.isSafeInteger(v) && v >= 0;
+}
+function identifier(v) {
+  return typeof v === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(v);
+}
+// Only expose named, bounded counters. Never forward provider payloads, endpoints or monitor messages.
+function projectRows(input, max, project) {
+  const rows = new Map();
+  if (Array.isArray(input))
+    for (const row of input) {
+      if (rows.size >= max) break;
+      if (!identifier(row?.id) || !text(row.name, 64) || rows.has(row.id)) continue;
+      const fields = project(row);
+      if (fields) rows.set(row.id, { id: row.id, name: row.name, ...fields });
+    }
+  return [...rows.values()];
+}
+function interval(value) {
+  if (
+    !nonnegative(value?.up) ||
+    !nonnegative(value.down) ||
+    typeof value.bars !== 'string' ||
+    !/^[ud?-]{24}$/.test(value.bars)
+  )
+    return null;
+  return { up: value.up, down: value.down, bars: value.bars };
+}
+const flag = (v) => typeof v === 'boolean' || v === null;
+const percent = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
+function projectCluster({ nodes, quorum }) {
+  if (!flag(quorum) || !Array.isArray(nodes) || !nodes.length || nodes.length > 64) return null;
+  const members = projectRows(nodes, 64, ({ online, cpu, ram, vms, containers }) => {
+    if (
+      !flag(online) ||
+      ![cpu, ram].every((n) => n === null || percent(n)) ||
+      ![vms, containers].every((n) => n === null || nonnegative(n))
+    )
+      return null;
+    return { online, cpu, ram, vms, containers };
+  });
+  // Avoid reporting a healthy partial cluster if validation lost a node.
+  return members.length === nodes.length ? { quorum, nodes: members } : null;
+}
+function extras(data) {
+  const clusters = projectRows(data.clusters, 16, projectCluster);
+  const monitors = projectRows(data.monitors, 128, (row) => {
+    const day = interval(row.day),
+      week = interval(row.week);
+    return day && week && ['up', 'down', 'unknown'].includes(row.state)
+      ? { state: row.state, day, week }
+      : null;
+  });
+  const sensors = projectRows(data.sensors, 128, ({ value, unit }) =>
+    Number.isFinite(value) && text(unit, 16) ? { value, unit } : null,
+  );
+  const stats = {},
+    history = {};
+  for (const key of [
+    'running',
+    'stopped',
+    'queued',
+    'backupOk',
+    'backupFailed',
+    'backupAt',
+    'downloadMbps',
+    'uploadMbps',
+    'latencyMs',
+    'blockedPercent',
+    'downloadBps',
+    'temperatureC',
+  ]) {
+    const n = data.stats?.[key];
+    if (!Number.isFinite(n)) continue;
+    if (key === 'backupAt' && Number.isNaN(new Date(n).getTime())) continue;
+    if (
+      key === 'blockedPercent'
+        ? percent(n)
+        : key === 'temperatureC'
+          ? n >= -100 && n <= 100
+          : ['downloadMbps', 'uploadMbps', 'latencyMs', 'downloadBps'].includes(key)
+            ? n >= 0
+            : nonnegative(n)
+    )
+      stats[key] = n;
+  }
+  for (const key of ['clients', 'streams', 'plays', 'lights', 'downloadMbps']) {
+    const series = data.history?.[key];
+    if (
+      Array.isArray(series) &&
+      series.length >= 2 &&
+      series.length <= 120 &&
+      series.every((v) => Number.isFinite(v) && v >= 0)
+    )
+      history[key] = series;
+  }
+  return { monitors, clusters, sensors, stats, history };
 }
 function snapshot(data) {
   const now = Date.now();
@@ -58,15 +154,17 @@ function snapshot(data) {
     if (/^\d[\d.]{1,22}$/.test(String(data.metrics?.version))) metrics.version = String(data.metrics.version);
     for (const d of Array.isArray(data.disks) ? data.disks : []) {
       if (
-        disks.length < 3 &&
+        disks.length < 64 &&
+        (d?.id === undefined || (identifier(d.id) && d.id !== 'local')) &&
         text(d?.name, 32) &&
         nonnegative(d.free) &&
         nonnegative(d.total) &&
         d.total > 0 &&
-        d.free <= d.total &&
-        !disks.some((x) => x.name === d.name)
-      )
-        disks.push({ name: d.name, free: d.free, total: d.total });
+        d.free <= d.total
+      ) {
+        const id = d.id ?? 'vol-' + createHash('sha256').update(d.name).digest('hex').slice(0, 24);
+        if (!disks.some((x) => x.id === id)) disks.push({ id, name: d.name, free: d.free, total: d.total });
+      }
     }
   }
   return {
@@ -75,6 +173,7 @@ function snapshot(data) {
     apps: [...byUrl.values()],
     metrics,
     disks,
+    ...(!stale ? extras(data) : {}),
     sources: sources.filter((s) => data.apps.some((a) => a?.source === s)),
   };
 }

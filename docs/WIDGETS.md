@@ -1,0 +1,21 @@
+# Dashboard layouts and widgets
+
+Each account owns its shortcuts, groups and widget instances. Use **New group** in All apps to collect existing shortcuts without moving their favorites. Categories and search still list individual apps. Ungrouping never removes an app. A shortcut folder is not a cluster: only the operator feed defines cluster membership. Review suggested shortcuts separately in Discover.
+
+**Widgets** edits a draft. The library can add the same type multiple times. Overview cards page in sets of three. Storage and Proxmox stay visible when changing pages. Configure a storage card for up to three volumes; add another card to show more. Space is **free**, not used. Do not add two mounts of the same volume as separate capacity. Pick stable IDs so a missing disk never silently changes identity. Measured values are not substituted for missing samples. Standard accounts do not have access to operator telemetry.
+
+## Optional operator data
+
+All measurement fields below are optional extensions of the [discovery snapshot](DISCOVERY.md). Use a trusted local exporter; the application does not contact providers or need privileged mounts. The example Python collector exports the basic counters and volumes. The extended sources require an operator adapter. No credentials, URLs in labels, client names, personal sensor identifiers, monitor messages, titles or session records. Keep the **entire** feed under 512 KiB. An out-of-date feed loses its readings after five minutes. Omit a failed source instead of carrying old readings into a new snapshot.
+
+* IDs: 1–64 ASCII letters, numbers, `_` or `-`. Use stable IDs, not list indices. Volume IDs must not use `local` (reserved for the app filesystem). Older volumes without IDs derive an ID from the name; renaming one changes its identity.
+* `disks`: at most 64 `{id,name,free,total}` entries in bytes, name up to 32 characters. A `volumes` entry in the Python configuration accepts `id`, `name` and `path`.
+* `clusters`: up to 16 `{id,name,quorum,nodes}` records. Each has 1–64 nodes: `{id,name,online,cpu,ram,vms,containers}`. Percent CPU and RAM, integer guest counts. Null means unknown. A single host can report one node with null quorum. Never infer quorum from reachability. Invalid or duplicate members suppress that cluster rather than present an incomplete healthy membership.
+* `monitors`: up to 128 `{id,name,state,day,week}` records. `state` is `up`, `down` or `unknown`. Each time window contains `up` and `down` counts of observed heartbeats plus `bars`: exactly 24 characters, oldest first. `u` observed up, `d` outage seen, `?` unknown, `-` no samples. Observed availability is not an SLA or a measure of elapsed outage time. Monitor frequency and gaps affect coverage.
+* `sensors`: up to 128 `{id,name,value,unit}` records, finite numeric reading with short unit. Use an explicit allowlist. Cluster, node, sensor and monitor names are display labels up to 64 characters.
+* `stats`: optional numeric `running`, `stopped`, `downloadMbps`, `uploadMbps`, `latencyMs`, `blockedPercent`, `downloadBps` (bytes/second), `queued`, `temperatureC`, `backupOk`, `backupFailed`, `backupAt` (UTC milliseconds). Successful jobs alone do not prove recoverability.
+* `history`: chronological arrays of 2–120 nonnegative readings for `clients`, `streams`, `lights`, `plays` and/or `downloadMbps`. Use evenly sampled values, resetting on gaps. No placeholder trend lines.
+
+## Upgrade and rollback
+
+Take an online SQLite backup and retain the other volume files before upgrading. Rehearse restore on a separate copy. Layout 3 uses `GET /api/dashboard?layout=3`, then `PUT` to that same URL with the returned ETag as `If-Match` and the complete updated document. Reload on conflict. Widget instances and app groups are stored separately from the legacy projection. A first read of an older layout does not require saving or re-enrollment. Keep the same volume during an image rollback. Older clients do not understand groups or new card settings; avoid editing from older tabs. Never replace a live database to roll back an image.

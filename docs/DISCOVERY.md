@@ -30,7 +30,7 @@ python3 tools/test_collector.py
 python3 tools/collector.py /protected/collector.local.json /protected/output
 ```
 
-Use a trusted directory not writable by the web process. Deliver the single generated file atomically as the app user, mode 0600, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes; the example CLI leaves the old feed in place on provider errors. For an alternative exporter, use the same schema with UTC milliseconds, at most 500 entries, three distinct disks and 512 KiB in total:
+Use a trusted directory not writable by the web process. Deliver the single generated file atomically as the app user, mode 0600, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes; the example CLI leaves the old feed in place on provider errors. For an alternative exporter, use the same schema with UTC milliseconds, at most 500 entries, 64 distinct disk options (three per card; see [Widgets](WIDGETS.md)) and 512 KiB in total:
 
 ```json
 {"version":1,"at":1700000000000,"apps":[{"name":"Photos","url":"https://photos.example.test/","category":"Home","source":"Proxy","status":"up"}],"metrics":{"streams":0,"plays":5,"clients":7,"devices":2,"lights":1,"entities":150,"version":"2026.1"},"disks":[{"name":"Media","free":4000000000,"total":8000000000}]}

@@ -46,12 +46,40 @@ try {
   await p.locator('a[href="https://photos.example.test/"]').first().waitFor();
   await button('Favorite Photos');
   await p.locator('.dock a').waitFor();
+  await button('New group');
+  await fill('Group name', 'Library');
+  await button('Include Photos');
+  await button('Save group');
+  await button('Open group Library');
+  await p.locator('dialog a[href="https://photos.example.test/"]').waitFor();
+  await button('Close');
+  assert.equal(await p.locator('.dock a').count(), 1);
+  await p.reload();
+  await p.getByRole('button', { name: 'Open group Library' }).waitFor();
+  await p.keyboard.press('Control+k');
+  await fill('Search apps', 'Library');
+  await p.keyboard.press('Enter');
+  await p.locator('.folderEntries a').waitFor();
+  await button('Close');
   await p.keyboard.press('Control+k');
   await fill('Search apps', 'albums');
   await p.locator('dialog a').waitFor();
   await p.keyboard.press('Escape');
+  // A background-opened document must still perform its first refresh.
+  const hidden = await context.newPage();
+  await hidden.addInitScript(() => Object.defineProperty(document, 'hidden', { value: true }));
+  const first = Promise.all(
+    ['metrics', 'discovery'].map((key) =>
+      hidden.waitForResponse((r) => r.url() === home + 'api/' + key && r.ok(), { timeout: 3800 }),
+    ),
+  );
+  await hidden.goto(home);
+  await first;
+  await hidden.close();
   await button('Widgets');
+  await button('Library');
   await button('Add Storage');
+  await button('Library');
   await button('Add UTC clock');
   await button('Save widgets');
   await p
@@ -87,9 +115,11 @@ try {
   await fill('Password', password);
   await button('Sign in');
   await p.locator('.dock a').waitFor();
+  await button('Open group Library');
   await p.getByRole('button', { name: 'Edit Photos' }).click();
   await fill('App name', 'Holiday photos');
   await button('Save app');
+  await button('Open group Library');
   await button('Edit Holiday photos');
   await button('Delete app');
   await button('Confirm deletion');
@@ -124,7 +154,34 @@ try {
         },
       ],
       metrics: { streams: 0, plays: 20, lights: 4, clients: 17, devices: 3, entities: 12, version: '2026.1' },
-      disks: [{ name: 'Media', total: 1e12, free: 2e11 }],
+      disks: [
+        { id: 'media', name: 'Media', total: 1e12, free: 2e11 },
+        { id: 'pool', name: 'Pool', total: 100, free: 0 },
+        { id: 'cold', name: 'Archive', total: 1e12, free: 1e11 },
+      ],
+      clusters: [
+        {
+          id: 'lab',
+          name: 'Lab',
+          quorum: true,
+          nodes: ['alpha', 'beta', 'gamma', 'delta', 'epsilon'].map((name, i) => ({
+            id: name,
+            name,
+            online: i !== 3,
+            cpu: 20,
+            ram: 30,
+            vms: 1,
+            containers: 2,
+          })),
+        },
+      ],
+      monitors: ['TV', 'Photos'].map((name, i) => ({
+        id: name,
+        name,
+        state: i ? 'down' : 'up',
+        day: { up: 9, down: 1, bars: 'u'.repeat(23) + 'd' },
+        week: { up: 99, down: 1, bars: 'u'.repeat(23) + 'd' },
+      })),
     }),
   );
   await p.reload();
@@ -163,19 +220,50 @@ try {
   await button('Add 1 app');
   await p.locator('article [data-brand=jellyfin]').waitFor();
   await button('Widgets');
+  await button('Library');
   await button('Add Plex');
+  await button('Library');
   await button('Add Home Assistant');
+  await button('Library');
   await button('Add UniFi');
+  await button('Library');
+  await button('Add Proxmox');
+  await button('Library');
+  await button('Add Uptime Kuma');
+  await button('Configure Uptime Kuma');
+  await button('7d');
+  await button('Monitor Photos');
+  await button('Apply');
   await button('Save widgets');
   await p.locator('[data-disk=Media]').waitFor();
+  await button('Select drives for Storage');
+  await button('Remove Data volume');
+  await button('Add Archive');
+  await fill('Label for Archive', 'Vault');
+  await button('20%');
+  await button('Save changes');
+  await p.locator('[data-disk=Archive][data-low=true]').waitFor();
+  await button('Select drives for Storage');
+  await button('Remove Pool');
+  await button('Cancel');
+  await p.locator('[data-disk=Pool]').waitFor();
+  await button('View Lab');
+  await button('Details for delta');
+  await p.getByText('Live usage is unavailable.').waitFor();
+  await button('Back');
+  await button('Close');
   await button('Next widgets');
   assert.match(await p.locator('[data-widget=plex]').innerText(), /0\s+streams/i);
   assert.match(await p.locator('[data-widget=ha]').innerText(), /4\s+lights/i);
   await shot('live-cards');
   await button('Next widgets');
   assert.match(await p.locator('[data-widget=unifi]').innerText(), /17\s+clients/i);
+  assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\.00/);
   await p.reload();
   await p.locator('article [data-brand=plex]').waitFor();
+  await p.locator('[data-widget=storage]').getByText('Vault').waitFor();
+  assert.equal(await p.locator('[data-disk="Data volume"]').count(), 0);
+  await p.locator('[data-widget=cluster]').getByText('4/5 online').waitFor();
   const saved = await p.evaluate(() => fetch('/api/dashboard').then((r) => r.json()));
   assert.equal(saved.apps.length, 2);
   assert.ok(!JSON.stringify(saved).includes('private-fixture'));

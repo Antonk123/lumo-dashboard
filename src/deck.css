@@ -1,0 +1,671 @@
+.widget-deck {
+  --gap: 14px;
+  --pad: 19px;
+  --aqua: #8fdcd9;
+  --blue: #90cbff;
+  --green: #8ae1b1;
+  --amber: #ffc18c;
+  --lilac: #b6b1ff;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+[data-theme='light'] .widget-deck {
+  --aqua: #107270;
+  --blue: #2362ab;
+  --green: #167052;
+  --amber: #99511a;
+  --lilac: #6554b8;
+}
+.wd-pager {
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  padding-left: 9px;
+  background: #14193191;
+  backdrop-filter: blur(16px);
+  border: 1px solid #ffffff30;
+  border-radius: 14px;
+  font-size: 13px;
+  color: white;
+}
+.clock + .widget-deck .wd-pager {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + clamp(84px, 7vw, 96px));
+}
+.wd-pager button {
+  padding: 0;
+  width: 41px;
+}
+.wd-cards,
+.wd-pinned,
+.wd-drives {
+  display: grid;
+  gap: var(--gap);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.wd-cards {
+  touch-action: pan-y pinch-zoom;
+}
+.wd-pinned {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wd-pinned > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+@media (min-width: 1021px) {
+  .wd-pinned:has(.wd-cluster:first-child + .wd-storage:last-child) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.17fr);
+  }
+}
+.wd-tile {
+  --tone: var(--blue);
+  position: relative;
+  min-width: 0;
+  background: linear-gradient(130deg, var(--tint), transparent), var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 21px;
+  box-shadow: 0 6px 24px #070f220b;
+  backdrop-filter: blur(20px);
+}
+.wd-tile:is([data-widget='unifi'], [data-widget='download']) {
+  --tone: var(--aqua);
+}
+.wd-tile:is([data-widget='plex'], [data-widget='favorites'], [data-widget='weather']) {
+  --tone: var(--amber);
+}
+.wd-tile:is([data-widget='system'], [data-widget='uptime'], [data-widget='backup']) {
+  --tone: var(--green);
+}
+.wd-tile:is([data-widget='apps'], [data-widget='clock'], [data-widget='wan']) {
+  --tone: var(--lilac);
+}
+.wd-tile[data-widget='dns'] {
+  --tone: var(--alert);
+}
+.wd-tile[data-issue] {
+  border-color: color-mix(in srgb, var(--alert) 60%, transparent);
+}
+.wd-tile[data-issue] .wd-body > small {
+  color: var(--alert);
+}
+.wd-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 0;
+  text-align: left;
+  padding: 17px var(--pad);
+  border-radius: inherit;
+  border: none;
+  width: 100%;
+  height: 100%;
+}
+.wd-cap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  width: 100%;
+  min-height: 23px;
+  padding-right: 32px;
+}
+.wd-cap > svg {
+  color: var(--tone);
+  width: 19px;
+  height: 19px;
+}
+.wd-gear {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  color: var(--muted);
+}
+.wd-gear svg {
+  width: 16px;
+  height: 16px;
+}
+.wd-short {
+  display: none;
+}
+.wd-cap b,
+.wd-body > small,
+.wd-extra,
+.wd-drives button > *,
+.wd-nodes span span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wd-body strong,
+.wd-summary strong {
+  display: block;
+  margin: 11px 0 1px;
+  font-size: 38px;
+  letter-spacing: -0.055em;
+  line-height: 1.22;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.wd-tile strong em {
+  font:
+    450 16px DM,
+    sans-serif;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+.wd-extra {
+  display: block;
+  font-size: 13px;
+  margin-top: 7px;
+  color: var(--muted);
+}
+.wd-body .wd-chart {
+  position: absolute;
+  right: var(--pad);
+  bottom: 25px;
+  width: 40%;
+  height: 32px;
+}
+.wd-body:has(.wd-chart) > :is(strong, small, .wd-extra) {
+  max-width: 54%;
+}
+.wd-chart {
+  color: var(--tone);
+}
+.wd-bins {
+  display: flex;
+  gap: 2px;
+}
+.wd-bins i {
+  flex: 1;
+  background: var(--line);
+  border-radius: 3px;
+}
+.wd-bins [data-bin='u'] {
+  background: var(--green);
+}
+.wd-bins [data-bin='d'] {
+  background: var(--alert);
+}
+.wd-bins [data-bin='?'] {
+  background: var(--amber);
+}
+.wd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 8px;
+
+  background: var(--tint);
+}
+.widget-deck [data-state='up'] {
+  --signal: var(--green);
+}
+.widget-deck [data-state='down'] {
+  --signal: var(--alert);
+  color: var(--alert);
+}
+.widget-deck [data-state='low'] {
+  --signal: var(--amber);
+}
+.widget-deck [data-state='unknown'] {
+  --signal: var(--muted);
+}
+.widget-deck [data-state]::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+  flex-shrink: 0;
+}
+.wd-badge[data-state] {
+  color: var(--signal);
+  background: color-mix(in srgb, var(--signal) 9%, transparent);
+}
+.wd-cluster .wd-cap > svg {
+  color: #ed800e;
+  width: 24px;
+  height: 24px;
+}
+.wd-cluster .wd-body {
+  justify-content: space-between;
+  gap: 15px;
+}
+.wd-load,
+.wd-load > span,
+.wd-nodes,
+.wd-nodes > span {
+  display: flex;
+  align-items: center;
+}
+.wd-load,
+.wd-nodes {
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+}
+.wd-load {
+  gap: 24px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.wd-load > span {
+  flex: 1;
+  gap: 7px;
+  --tone: var(--aqua);
+}
+.wd-load > span:last-child {
+  --tone: var(--lilac);
+}
+.wd-load b {
+  color: var(--ink);
+}
+.wd-bar {
+  height: 6px;
+  border-radius: 5px;
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px #8080800a;
+  width: 100%;
+  display: block;
+}
+.wd-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tone);
+}
+.wd-nodes {
+  font-weight: 550;
+}
+.wd-nodes > span {
+  gap: 5px;
+  min-width: 0;
+}
+.wd-storage {
+  padding: 17px var(--pad);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+}
+.wd-storage .wd-cap {
+  padding-right: 0;
+}
+.wd-storage .wd-cap small {
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+.wd-storage .wd-cap button {
+  padding: 0 5px;
+  margin: -11px -5px -11px auto;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.wd-drives {
+  gap: 20px;
+}
+.wd-drives button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  min-width: 0;
+}
+.wd-drives button > span:first-of-type {
+  font-size: 16px;
+  color: var(--tone);
+  font-weight: 600;
+}
+.wd-drives small {
+  font-size: 12px;
+  font-weight: 400;
+}
+.wd-drives .wd-bar {
+  margin-top: auto;
+  position: relative;
+  top: 1px;
+}
+.wd-drives button > :nth-last-child(2) {
+  margin-bottom: 4px;
+}
+.wd-storage [data-low] {
+  --tone: var(--amber);
+}
+.wd-modal .sheet {
+  gap: 0;
+  padding: 0;
+  width: min(500px, 100%);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.wd-head,
+.wd-foot {
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+.wd-head {
+  border-bottom: 1px solid var(--line);
+  padding-right: 12px;
+  flex-wrap: nowrap;
+}
+.wd-head h2 {
+  flex: 1;
+}
+.wd-content {
+  padding: 22px;
+  overflow: auto;
+  font-size: 14px;
+  overscroll-behavior: contain;
+}
+.wd-content > * + * {
+  margin-top: 15px;
+}
+.wd-content > small {
+  display: block;
+}
+.wd-summary strong {
+  font-size: 42px;
+  margin-top: 0;
+}
+.wd-summary .wd-chart {
+  display: flex;
+  width: 100%;
+  height: 65px;
+  margin: 18px 0;
+  gap: 4px;
+}
+.wd-summary .wd-bar {
+  margin-top: 12px;
+  height: 9px;
+}
+.wd-facts {
+  margin-bottom: 0;
+}
+.wd-facts div,
+.wd-node {
+  min-height: 51px;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding: 9px 0;
+}
+.wd-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+}
+.wd-facts .wd-badge {
+  text-transform: capitalize;
+}
+.wd-facts dd {
+  margin: 0;
+  text-align: right;
+  color: var(--ink);
+  font-weight: 600;
+}
+.wd-node {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.15fr) minmax(0, 0.9fr) minmax(0, 0.95fr) 18px;
+  gap: 7px;
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+}
+.wd-node:first-child {
+  color: var(--muted);
+}
+.wd-node [data-state]::before {
+  margin-right: 6px;
+}
+.wd-foot {
+  border-top: 1px solid var(--line);
+  justify-content: space-between;
+}
+.wd-foot .primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+
+@media (max-width: 1120px) {
+  .widget-deck {
+    --gap: 11px;
+    --pad: 15px;
+  }
+  .wd-body strong {
+    font-size: 34px;
+  }
+  .wd-body .wd-chart {
+    width: 34%;
+  }
+  .wd-body:has(.wd-chart) > :is(strong, small, .wd-extra) {
+    max-width: 61%;
+  }
+  .wd-load,
+  .wd-drives {
+    gap: 13px;
+  }
+}
+@media (max-width: 930px) {
+  .wd-cap {
+    font-size: 15px;
+  }
+  .wd-storage .wd-cap small {
+    display: none;
+  }
+  .wd-body:has(.wd-chart) > :is(strong, small, .wd-extra) {
+    max-width: 100%;
+  }
+  .wd-body .wd-chart {
+    position: static;
+    width: 100%;
+    margin-top: 9px;
+    height: 26px;
+  }
+  .wd-gear {
+    top: 5px;
+    right: 1px;
+  }
+  .wd-nodes,
+  .wd-drives button {
+    font-size: 13px;
+  }
+  .wd-drives button > span:first-of-type {
+    font-size: 13px;
+  }
+  .wd-drives small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 760px) {
+  .clock + .widget-deck .wd-pager {
+    bottom: calc(100% + 62px);
+    padding: 0;
+  }
+  .wd-pager > span {
+    display: none;
+  }
+  .wd-pinned {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wd-modal .sheet {
+    width: 100%;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .wd-head,
+  .wd-foot {
+    padding: 9px 14px;
+  }
+  .wd-foot .primary {
+    padding: 0 12px;
+  }
+  .wd-content {
+    padding: 16px;
+  }
+  .wd-node {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .wd-body strong {
+    font-size: 30px;
+  }
+  .wd-body strong em {
+    font-size: 13px;
+  }
+}
+@media (max-width: 620px) {
+  .widget-deck {
+    --pad: 13px;
+    --gap: 8px;
+  }
+  .wd-pager {
+    background: #171c306b;
+    border: 0;
+  }
+  .wd-pager button {
+    width: 39px;
+  }
+  .wd-tile {
+    border-radius: 17px;
+  }
+  .wd-metric {
+    border-radius: 15px;
+  }
+  .wd-metric .wd-gear {
+    display: none;
+  }
+  .wd-metric .wd-body {
+    padding: 10px 10px 11px;
+  }
+  .wd-metric .wd-cap {
+    gap: 4px;
+    padding: 0;
+    font-size: 12.5px;
+    min-height: 19px;
+  }
+  .wd-cap .wd-full {
+    display: none;
+  }
+  .wd-cap .wd-short {
+    display: inline;
+  }
+  .wd-metric .wd-cap svg {
+    width: 14px;
+    height: 15px;
+  }
+  .wd-body strong {
+    font-size: clamp(20px, 6.1vw, 27px);
+    margin: 6px 0 2px;
+    line-height: 1.28;
+  }
+  .wd-body strong em {
+    font-size: 11px;
+  }
+  .wd-body .wd-chart {
+    height: 19px;
+    margin-top: 6px;
+  }
+  .wd-metric .wd-body > small,
+  .wd-extra {
+    font-size: 11px;
+  }
+  .wd-metric:not([data-issue])[data-size='medium'] .wd-body:has(.wd-chart) > small {
+    display: none;
+  }
+  .wd-metric[data-issue][data-size='medium'] .wd-body .wd-chart {
+    display: none;
+  }
+  .wd-extra {
+    margin-top: 4px;
+  }
+  .wd-pinned .wd-cap {
+    font-size: 14px;
+  }
+  .wd-pinned .wd-cap .wd-badge {
+    font-size: 11px;
+  }
+  .wd-pinned .wd-body,
+  .wd-storage {
+    padding: 11px var(--pad) 13px;
+    gap: 9px;
+  }
+  .wd-cluster .wd-cap > svg {
+    width: 20px;
+    height: 20px;
+  }
+  .wd-cluster .wd-gear {
+    top: 1px;
+  }
+  .wd-load {
+    font-size: 11.5px;
+    gap: 20px;
+  }
+  .wd-nodes {
+    font-size: 12px;
+  }
+  .wd-nodes > span {
+    gap: 4px;
+  }
+  .wd-nodes [data-state]::before {
+    width: 6px;
+    height: 6px;
+  }
+  .wd-storage .wd-cap button {
+    font-size: 12px;
+  }
+  .wd-drives small {
+    font-size: 10px;
+  }
+  .wd-bar {
+    height: 5px;
+  }
+}
+@media (max-width: 380px) {
+  .wd-cards {
+    gap: 5px;
+  }
+  .wd-metric .wd-cap,
+  .wd-nodes {
+    font-size: 11px;
+  }
+  .wd-metric .wd-body {
+    padding: 9px 7px;
+  }
+  .wd-drives button:not(:only-child) > span small {
+    display: none;
+  }
+  .wd-load {
+    gap: 12px;
+  }
+  .wd-node {
+    font-size: 12px;
+  }
+}
