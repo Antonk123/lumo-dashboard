@@ -144,6 +144,10 @@ section.attention-strip {
 }
 .attention-editor-status { flex: 0 0 100%; font-size: 13px; }
 .attention-question-context { justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.attention-shared-context { border: 1px solid var(--line); border-radius: 12px; padding: 9px 11px; min-width: 0; }
+.attention-shared-context h3 { font-size: 13px; margin: 0 0 4px; }
+.attention-shared-context p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+.attention-shared-context button { min-height: 44px; margin-top: 5px; }
 .attention-suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
 .attention-suggestions button {
   min-height: 44px;

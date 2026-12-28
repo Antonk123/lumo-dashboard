@@ -5,7 +5,8 @@ import './attention.css';
 
 type CheckState = 'down' | 'warning' | 'stale' | 'unknown' | 'ok';
 type CheckOption = { key: string; label: string; source: string; retainOnly?: boolean };
-type Check = CheckOption & { state: CheckState; summary: string; at: number | null; url: string | null };
+type Diagnostic = { kind: 'http_status'; status: number } | { kind: 'timeout' | 'dns' | 'tls' | 'refused' };
+type Check = CheckOption & { state: CheckState; summary: string; at: number | null; url: string | null; shareContext?: string; contextTag?: string; diagnostic?: Diagnostic };
 type Job = { id: string; key: string; state: 'queued' | 'completed' | 'failed'; answer?: string };
 type View = { selected: string[]; available: CheckOption[]; maxChecks?: number; checks: Check[]; agentAvailable: boolean; job: Job | null };
 type Snapshot = View & { tag: string };
@@ -18,25 +19,37 @@ const textEncoder = new TextEncoder();
 // Match the API gate; the worker independently checks again before model submission.
 const questionControls = /(?:[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?![\u200c\u200d])\p{Cf})/u;
 const questionDirective = /@(?:(?:file|folder|git|url):|(?:diff|staged)\b)/;
+const questionFrame = '\n\nQuestion:\n';
 
 function questionSuggestions(check: Check) {
-  // Use only the alert type and a short display name, never the source URL or raw summary.
-  const label = check.label.trim();
-  const subject = label && Array.from(label).length <= 50 && !/\p{C}/u.test(label)
-    && !/(?:@|[\\/:]|\b[\da-z-]+\.[a-z][\da-z-]*\b|\b(?:\d{1,3}\.){3}\d{1,3}\b)/i.test(label)
-    ? `“${label}”` : 'this check';
+  // The alert itself is attached separately, so a suggestion can stay short.
+  if (check.state === 'down' && check.diagnostic) {
+    const detail = check.diagnostic;
+    if (detail.kind === 'http_status' && Number.isInteger(detail.status) && detail.status >= 400 && detail.status <= 599) {
+      const code = detail.status;
+      const label = `What does HTTP ${code} mean?`;
+      const advice = code === 401 || code === 403 ? 'Could the monitor need different access?'
+        : code === 404 ? 'Could the monitor be checking the wrong path?'
+        : code === 429 ? 'Could the monitor be hitting a rate limit?'
+        : [502, 503, 504].includes(code) ? 'Could the proxy or upstream be involved?'
+        : 'How do I narrow down where it failed?';
+      return [{ label, text: `What does HTTP ${code} mean for this check?` },
+        { label: `What should I check after HTTP ${code}?`, text: `What should I check first after this HTTP ${code} response?` },
+        { label: advice, text: advice }];
+    }
+    const prompts = {
+      timeout: ['What should I check when it times out?', 'How do I tell a slow reply from no reply?'],
+      dns: ['What should I check for a DNS error?', 'How can I verify that the monitor resolves the name?'],
+      tls: ['What should I check for a TLS error?', 'How can I tell if the certificate is involved?'],
+      refused: ['What does connection refused mean?', 'How can I tell if the service is listening?'],
+    } as const;
+    if (detail.kind !== 'http_status' && Object.hasOwn(prompts, detail.kind))
+      return prompts[detail.kind].map(label => ({ label, text: label }));
+  }
   const storage = check.source === 'Storage collector';
   const backup = check.source === 'Proxmox Backup Server';
-  const context = {
-    down: `The last check for ${subject} reported no response.`,
-    warning: storage ? `The storage check for ${subject} warned about free space.`
-      : backup ? `The backup check for ${subject} reported a failed job.` : `Lumo shows a warning for ${subject}.`,
-    stale: `The last reading for ${subject} is not fresh.`,
-    unknown: `There’s no confirmed reading for ${subject}.`,
-    ok: `The latest check for ${subject} passed.`,
-  }[check.state];
   const prompts = {
-    down: ['What should I check first?', 'Does this need my attention now?', 'What can cause this alert?'],
+    down: ['What should I check first?', 'How can I find the error in the monitor history?'],
     warning: storage
       ? ['Is this urgent?', 'What’s a safe first check?', 'When should I free up space?']
       : backup
@@ -46,7 +59,7 @@ function questionSuggestions(check: Check) {
     unknown: ['How can I check it myself?', 'Why might the reading be missing?'],
     ok: ['What does this check tell me?', 'What would be a sign of trouble?'],
   }[check.state];
-  return prompts.map((label) => ({ label, text: `${context} ${label}` }));
+  return prompts.map((label) => ({ label, text: label }));
 }
 
 async function watchlist(tag = '', selected?: string[]): Promise<Snapshot> {
@@ -209,6 +222,8 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
   const [panel, setPanel] = useState<Panel | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [question, setQuestion] = useState('');
+  const [composer, setComposer] = useState<Check | null>(null);
+  const [alertChanged, setAlertChanged] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState('');
@@ -220,6 +235,7 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
   const agentHint = useId();
   const questionId = useId();
   const questionHint = useId();
+  const contextHeading = useId();
 
   useEffect(() => {
     if (!active) {
@@ -367,17 +383,37 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
     applySnapshot(latest);
     resetDraft(latest);
   });
-  const questionTooLong = textEncoder.encode(question).length > maxQuestionBytes;
+  const sharedAlert = composer?.shareContext || '';
+  const contextTag = composer?.contextTag || '';
+  const canReviewAlert = !!sharedAlert && !!contextTag;
+  const questionTooLong = textEncoder.encode(sharedAlert + questionFrame + question).length > maxQuestionBytes;
   const questionInvalid = /[\ud800-\udfff]/u.test(question) || questionControls.test(question)
     || question.trimStart().startsWith('/') || questionDirective.test(question);
-  const canSend = !!question.replace(/[\u200c\u200d]/g, '').trim() && !questionTooLong && !questionInvalid;
+  const canSend = canReviewAlert && !alertChanged && !!question.replace(/[\u200c\u200d]/g, '').trim()
+    && !questionTooLong && !questionInvalid;
+  const refreshAlert = () => {
+    if (!check || panel?.kind !== 'confirm') return;
+    void write(() => watchlist(), (latest) => {
+      const current = latest.checks.find(item => item.key === check.key && latest.selected.includes(item.key));
+      applySnapshot(latest);
+      if (!current) {
+        setPanel({ kind: 'list' });
+        return;
+      }
+      setComposer(current);
+      setAlertChanged(false);
+    });
+  };
   const ask = () => {
-    if (!check || panel?.kind !== 'confirm' || agentReason || !canSend) return;
+    if (!check || panel?.kind !== 'confirm' || composer?.key !== check.key || agentReason || !canSend) return;
     const { key } = check;
-    void write(() => api<{ job: Job }>('attention/hermes', 'POST', { key, message: question }), ({ job: queued }) => {
+    void write(() => api<{ job: Job }>('attention/hermes', 'POST', { key, message: question, context: sharedAlert, contextTag }), ({ job: queued }) => {
       setView((current) => current && { ...current, job: queued });
       setQuestion('');
+      setComposer(null);
       inspect(key);
+    }, (failure) => {
+      if (failure instanceof ApiError && failure.status === 412) setAlertChanged(true);
     });
   };
   const editing = panel?.kind === 'edit' && !!draft;
@@ -430,11 +466,16 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
                 </ul>
               ) : <p>No checks are available to add.</p>}
             </>
-          ) : confirming && check ? (
+          ) : confirming && check && composer ? (
             <>
-              <div className="attention-intro attention-question-context"><strong>{check.label}</strong><Badge state={check.state} /></div>
+              <div className="attention-intro attention-question-context"><strong>{composer.label}</strong><Badge state={composer.state} /></div>
+              <section className="attention-shared-context" aria-labelledby={contextHeading}>
+                <h3 id={contextHeading}>Included with your question</h3>
+                <p>{canReviewAlert ? sharedAlert : 'The alert details are unavailable. Refresh the alert before sending.'}</p>
+                {(alertChanged || !canReviewAlert) && <button type="button" onClick={refreshAlert} disabled={busy}>Refresh alert</button>}
+              </section>
               <div className="attention-suggestions" role="group" aria-label="Suggested questions">
-                {questionSuggestions(check).map(({ label, text }) => <button key={label} type="button"
+                {questionSuggestions(composer).map(({ label, text }) => <button key={label} type="button"
                   disabled={busy} onClick={() => setQuestion(text)}>{label}</button>)}
               </div>
               <div className="attention-question">
@@ -444,7 +485,7 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
                   aria-describedby={questionHint} aria-invalid={questionTooLong || questionInvalid || undefined} />
                 <p id={questionHint} className={questionTooLong || questionInvalid ? 'attention-error' : ''}>
                   {questionTooLong ? 'Try a shorter question.' : questionInvalid ? 'Use plain text without commands or attachment references.'
-                    : 'Only your question goes to Hermes and its model provider. Leave out passwords and private links.'}
+                    : 'The alert details above and your question go to Hermes and its model provider. Leave out passwords and private links.'}
                 </p>
               </div>
               {agentReason && <p id={agentHint} className="attention-error" role="status">{agentReason}</p>}
@@ -502,7 +543,7 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
           ) : (
             <>
               {check ? <button type="button" disabled={!!agentReason} aria-describedby={agentReason ? agentHint : undefined}
-                onClick={() => { setQuestion(''); setWriteError(''); setPanel({ kind: 'confirm', key: check.key }); }}>Ask Hermes</button>
+                onClick={() => { setQuestion(''); setComposer(check); setAlertChanged(false); setWriteError(''); setPanel({ kind: 'confirm', key: check.key }); }}>Ask Hermes</button>
                 : !viewingResult && <button type="button" disabled={!view} onClick={openEditor}><Settings2 aria-hidden="true" />Edit watchlist</button>}
               <button type="button" className="primary attention-primary" onClick={dismiss}>Done</button>
             </>

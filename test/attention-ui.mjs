@@ -55,16 +55,25 @@ const checks = [
   { key: 'backup', label: 'Nightly backups', source: 'Proxmox Backup Server', state: 'warning', summary: '1 recent backup job failed', at: date - 60000, url: null },
   { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', summary: 'No data yet', at: null, url: 'javascript:alert(1)' },
 ];
+const alertContext = {
+  'monitor:plex': 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Down\nError: HTTP 503',
+  'disk:data2': 'Alert: DATA2\nSource: Storage collector\nStatus: Warning\nFree space: 7%',
+};
+checks[2].diagnostic = { kind: 'http_status', status: 503 };
 let selected = checks.slice(0, 4).map(({ key }) => key);
 let agentAvailable = true;
 let job = null;
 const tag = () => `"${selected.join(',')}"`;
+const previewTag = (key, context) => JSON.stringify([key, context]); // Opaque to the component.
+const contextFor = check => alertContext[check.key] ?? `Alert: ${check.label}\nStatus: ${check.state}`;
 const view = () => ({
   selected,
   maxChecks: 24,
   available: checks.filter(item => !item.retainOnly || selected.includes(item.key))
     .map(({ key, label, source, retainOnly }) => ({ key, label, source, retainOnly })),
-  checks: checks.filter(({ key }) => selected.includes(key)),
+  checks: checks.filter(({ key }) => selected.includes(key)).map(check => ({
+    ...check, shareContext: contextFor(check), contextTag: previewTag(check.key, contextFor(check)),
+  })),
   agentAvailable,
   job,
 });
@@ -104,6 +113,9 @@ try {
     if (pathname === '/api/attention/hermes' && route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
       handoffs.push(payload);
+      const current = view().checks.find(c => c.key === payload.key);
+      if (payload.context !== current?.shareContext || payload.contextTag !== current?.contextTag)
+        return route.fulfill({ status: 412, json: { error: 'The alert changed. Review the current details before sending.' } });
       job = { id: `test-${handoffs.length}`, key: payload.key, state: 'queued' };
       return route.fulfill({ status: 202, json: { job } });
     }
@@ -221,8 +233,10 @@ try {
   assert.ok(await send.isDisabled());
   await visible(confirm.getByText('Plex · Main', { exact: true }));
   await visible(confirm.getByText('Down', { exact: true }));
-  await button('What should I check first?', confirm).click();
-  assert.match(await question.inputValue(), /Plex · Main.*What should I check first\?/s);
+  const included = confirm.getByRole('region', { name: 'Included with your question' });
+  await visible(included.getByText(/Error: HTTP 503/));
+  await button('What does HTTP 503 mean?', confirm).click();
+  assert.equal(await question.inputValue(), 'What does HTTP 503 mean for this check?');
   assert.doesNotMatch(await question.inputValue(), /https?:\/\//);
   assert.deepEqual(handoffs, [], 'selecting a suggestion does not send');
   await shot('attention-confirm');
@@ -234,7 +248,8 @@ try {
   const diskDetail = dialog('DATA2');
   await button('Ask Hermes', diskDetail).click();
   await button('When should I free up space?', confirm).click();
-  assert.match(await question.inputValue(), /DATA2.*warned about free space.*When should I free up space\?/s);
+  assert.match(await question.inputValue(), /free up space/i);
+  await visible(included.getByText(/Alert: DATA2.*Free space: 7%/s));
   assert.doesNotMatch(await question.inputValue(), /7%|1\.12/);
   await button('Cancel', confirm).click();
   await button('Back to watchlist', diskDetail).click();
@@ -245,6 +260,11 @@ try {
   assert.ok(await send.isDisabled());
   await question.fill('å'.repeat(301));
   assert.ok(await send.isDisabled(), 'Unicode byte limit must match the transport');
+  const bytesLeft = 600 - Buffer.byteLength(alertContext['monitor:plex'] + '\n\nQuestion:\n');
+  await question.fill('a'.repeat(bytesLeft));
+  assert.ok(await send.isEnabled(), 'exactly 600 bytes with the attached alert can be sent');
+  await question.fill('a'.repeat(bytesLeft + 1));
+  assert.ok(await send.isDisabled(), 'attached context counts toward the limit');
   for (const invalid of ['  /help', `Explain ${String.fromCharCode(64)}file:example.txt`, '\u200d', 'hello\u202eworld']) {
     await question.fill(invalid);
     assert.ok(await send.isDisabled(), 'file references, commands and invisible-only text must not be sent');
@@ -252,13 +272,14 @@ try {
   const providerNotice = confirm.getByText(/model provider/);
   await question.fill('Is my backup okay?');
   await visible(providerNotice);
-  await button('Does this need my attention now?', confirm).click();
-  assert.match(await question.inputValue(), /Plex · Main.*Does this need my attention now\?/s);
+  await button('What should I check after HTTP 503?', confirm).click();
+  assert.match(await question.inputValue(), /HTTP 503/);
   const edited = 'What would you check first for this monitor?';
   await question.fill(edited);
   await send.click();
   await visible(detail.getByText('Hermes request queued', { exact: true }));
-  assert.deepEqual(handoffs, [{ key: checks[2].key, message: edited }]);
+  assert.deepEqual(handoffs, [{ key: checks[2].key, message: edited, context: alertContext['monitor:plex'],
+    contextTag: previewTag(checks[2].key, alertContext['monitor:plex']) }]);
   await visible(detail.getByText(/Not yet confirmed by Hermes/));
   await visible(detail.getByText(/The analysis will appear here.*Watchlist → View Hermes request/));
   assert.ok(await button('Ask Hermes', detail).isDisabled());
@@ -280,17 +301,32 @@ try {
   assert.equal(await plain.textContent(), answer);
   assert.equal(await plain.locator('a, strong').count(), 0);
   await button('Ask Hermes', detail).click();
-  await question.fill('How can I verify that the monitor recovered?\nKeep it short.');
+  const followup = 'How can I verify that the monitor recovered?\nKeep it short.';
+  await question.fill(followup);
+  const oldContext = alertContext['monitor:plex'];
+  alertContext['monitor:plex'] = 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Down\nError: Timeout';
+  checks[2].diagnostic = { kind: 'timeout' };
+  await send.click();
+  await visible(confirm.getByRole('alert').getByText(/alert changed/));
+  assert.equal(handoffs[1].context, oldContext);
+  assert.equal(handoffs[1].contextTag, previewTag(checks[2].key, oldContext));
+  assert.ok(await send.isDisabled(), 'a rejected context cannot be retried without review');
+  await button('Refresh alert', confirm).click();
+  await visible(included.getByText(/Error: Timeout/));
+  await visible(button('What should I check when it times out?', confirm));
+  assert.equal(await question.inputValue(), followup);
+  assert.equal(handoffs.length, 2, 'refresh must never submit');
   await send.click();
   await visible(detail.getByText('Hermes request queued', { exact: true }));
   await refresh(() => { job = { ...job, state: 'failed' }; agentAvailable = false; });
   await visible(detail.getByText('Hermes analysis failed', { exact: true }));
   await visible(detail.getByText(/Hermes integration is unavailable/));
   assert.ok(await button('Ask Hermes', detail).isDisabled());
-  assert.equal(handoffs.length, 2);
+  assert.equal(handoffs.length, 3);
   assert.deepEqual(errors, []);
-  assert.equal(handoffs[1].message, 'How can I verify that the monitor recovered?\nKeep it short.');
-  console.log('PASS: editable suggestions, exact text after send, queued/completed/failed status, unavailable integration');
+  assert.deepEqual(handoffs[2], { key: checks[2].key, message: followup, context: alertContext['monitor:plex'],
+    contextTag: previewTag(checks[2].key, alertContext['monitor:plex']) });
+  console.log('PASS: code-specific suggestions, visible automatic context, conflict recovery without autosend, exact text and matched reply');
 
   await refresh(() => {
     selected = selected.filter(key => key !== checks[2].key);
@@ -332,6 +368,8 @@ try {
     stale.state = 'stale';
     stale.label = 'An unusually long monitor label that must wrap nicely in the sheet';
     stale.summary = 'No fresh discovery snapshot';
+    delete stale.diagnostic;
+    alertContext[stale.key] = 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Reading is not fresh';
   });
   const unconfirmed = strip.getByText('Status unconfirmed', { exact: true });
   await visible(unconfirmed);
@@ -348,7 +386,8 @@ try {
   await button('Ask Hermes', dialog(stale.label)).click();
   await visible(confirm.getByText('Stale data', { exact: true }));
   await button('How can I check if it’s still a problem?', confirm).click();
-  assert.match(await question.inputValue(), /not fresh/i);
+  await visible(included.getByText(/Reading is not fresh/));
+  assert.match(await question.inputValue(), /still a problem/i);
   assert.doesNotMatch(await question.inputValue(), /is down|is unreachable/i);
   const sendBox = await send.boundingBox();
   assert.ok(sendBox.height >= 44 && sendBox.y + sendBox.height <= 515);
