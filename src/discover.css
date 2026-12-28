@@ -252,12 +252,6 @@
 .widget-plex > span {
   line-height: 1.08;
 }
-.stat.widget-ha strong,
-.stat.widget-plex strong,
-.stat.widget-unifi strong {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .sheet:has(.discover) {
   max-height: calc(100dvh - 40px);
 }
@@ -309,19 +303,6 @@
   }
   .feed-info b {
     font-size: 16px;
-  }
-  .stat.widget-ha > span {
-    font-size: 11px;
-  }
-  .stat.widget-ha strong,
-  .stat.widget-plex strong,
-  .stat.widget-unifi strong {
-    font-size: 20px;
-  }
-  .stat.widget-ha strong em,
-  .stat.widget-plex strong em,
-  .stat.widget-unifi strong em {
-    font-size: 11px;
   }
 }
 @media (max-height: 670px) {

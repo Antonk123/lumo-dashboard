@@ -12,6 +12,10 @@ from collector import (
 
 
 class CollectorTests(unittest.TestCase):
+    def test_selectable_volumes_are_not_limited_to_three(self):
+        rows = [dict(id=f"vol-{i}", name=f"Media {i}", free=0, total=100) for i in range(6)]
+        self.assertEqual(snapshot([], {}, rows)["disks"], rows)
+
     def test_metadata_only_and_explicit_targets(self):
         rows = [
             {

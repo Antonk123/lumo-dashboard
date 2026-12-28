@@ -5,7 +5,8 @@ import { type Entry, safeUrl } from './model';
 import './discover.css';
 export type Status = 'up' | 'protected' | 'running' | 'down' | 'stopped' | 'unknown';
 type Candidate = { name: string; url: string; category: string; sources: string[]; status: Status };
-export type Feed = {
+import type { Extras, Drive } from './studio';
+export type Feed = Extras & {
   at: number | null;
   state: 'fresh' | 'missing' | 'invalid' | 'stale';
   apps: Candidate[];
@@ -18,7 +19,7 @@ export type Feed = {
     devices?: number;
     version?: string;
   };
-  disks: { name: string; free: number; total: number }[];
+  disks: Required<Drive>[];
   sources: string[];
 };
 export const keyFor = (url: string) => (safeUrl(url) ?? '').replace(/\/$/, '');

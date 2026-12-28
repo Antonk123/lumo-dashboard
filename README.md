@@ -1,6 +1,6 @@
 # Lumo
 
-A private-development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Storage reports the filesystem backing the app data directory, not arbitrary host disks. The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
+A private-development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Organize saved shortcuts with **New group**. Favorites and search still reach grouped apps directly. In **Widgets**, add cards from the library, configure each instance, then save. Storage reports free space on the data filesystem and on volumes explicitly published by an operator. See [Widgets and telemetry](docs/WIDGETS.md). The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
 
 ## Run in a fresh cloud workspace
 

@@ -147,9 +147,7 @@ svg {
 header,
 nav,
 .user,
-.search,
-.stat > span,
-.storage {
+.search {
   display: flex;
   align-items: center;
 }
@@ -247,10 +245,10 @@ kbd {
   font: 12px DM;
 }
 .clock {
-  margin: 72px 0 56px;
+  margin: 36px 0 27px;
 }
 .clock > div {
-  font-size: clamp(72px, 7vw, 100px);
+  font-size: clamp(70px, 6vw, 82px);
   font-weight: 450;
   line-height: 0.96;
   letter-spacing: -0.085em;
@@ -264,18 +262,9 @@ kbd {
   color: #fff;
   text-shadow: 0 1px 5px #12162cce;
 }
-.cards {
-  display: grid;
-  gap: 15px;
-  touch-action: pan-y pinch-zoom;
-}
-.cards,
-.storage,
 section {
   position: relative;
 }
-.stat,
-.storage,
 .dock,
 .empty,
 article {
@@ -283,128 +272,10 @@ article {
   border: 1px solid var(--line);
   box-shadow: 0 6px 24px #070f220b;
 }
-.stat,
-.storage,
 .dock,
 .empty {
   background: linear-gradient(130deg, var(--tint), transparent), var(--panel);
   backdrop-filter: blur(20px);
-}
-.stat {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  text-align: left;
-  justify-content: flex-start;
-  padding: 17px 21px 14px;
-  min-height: 150px;
-  min-width: 0;
-  border-radius: 20px;
-  gap: 0;
-  overflow: hidden;
-  --highlight: #87d8d0;
-}
-.stat.widget-favorites {
-  --highlight: #ffcc97;
-}
-.stat.widget-system {
-  --highlight: #93e5b7;
-}
-.stat.widget-clock {
-  --highlight: #a9d8ff;
-  margin: 0;
-}
-.stat > span {
-  font-size: 15px;
-  gap: 8px;
-  font-weight: 600;
-}
-.stat > span svg {
-  color: var(--highlight);
-}
-.stat strong {
-  font-size: 29px;
-  letter-spacing: -0.04em;
-  margin: 8px 0 0;
-}
-.stat em {
-  font-size: 16px;
-  font-weight: 450;
-  letter-spacing: 0;
-  font-style: normal;
-}
-.stat small,
-.caption {
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-  white-space: nowrap;
-}
-.caption,
-.miniapps,
-.segments {
-  margin-top: auto;
-  height: 24px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  width: 100%;
-}
-.caption {
-  font: 12px monospace;
-  color: var(--muted);
-}
-.miniapps .symbol {
-  border-radius: 6px;
-  width: 22px;
-  height: 22px;
-}
-.miniapps svg {
-  width: 14px;
-  height: 14px;
-}
-.segments i {
-  background: var(--line);
-  height: 7px;
-  flex: 1;
-  border-radius: 3px;
-}
-.segments i.filled {
-  background: var(--highlight);
-}
-.pager {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-}
-.storage {
-  margin-top: 12px;
-  width: 100%;
-  min-height: 64px;
-  border-radius: 18px;
-  padding: 14px 20px;
-  gap: 12px;
-}
-.storage div {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  justify-content: end;
-}
-.storage meter {
-  width: 50%;
-  height: 13px;
-  accent-color: #83d9ec;
-}
-.storage meter::-webkit-meter-optimum-value {
-  background: #75b9ea;
-}
-.storage span {
-  font-size: 13px;
-  color: var(--muted);
 }
 section {
   margin-top: 18px;
@@ -826,22 +697,12 @@ dialog::backdrop {
 .full {
   width: 100%;
 }
-[data-theme='light'] .stat > span svg {
-  color: #37619c;
-}
-[data-theme='light'] .stat.widget-clock p {
-  color: var(--ink);
-}
-[data-theme='light'] .stat.widget-clock {
-  text-shadow: none;
-  color: var(--ink);
-}
 [data-theme='light'] .sky {
   background-image:
     linear-gradient(180deg, #1015254d, transparent 36%, var(--bg) 88%), url(/archipelago.webp);
 }
 @media (hover: hover) {
-  button:hover:not(:disabled):not(.primary):not(.stat),
+  button:hover:not(:disabled):not(.primary),
   .result:hover {
     background-color: var(--tint);
   }
@@ -849,8 +710,7 @@ dialog::backdrop {
     filter: brightness(1.08);
   }
   article:hover,
-  .stat:hover,
-  .storage:hover {
+  .appGroup:hover {
     border-color: #85baf080;
   }
   .dock a:hover .symbol {
@@ -886,10 +746,7 @@ dialog::backdrop {
     gap: 8px;
   }
   .clock {
-    margin: 62px 0 46px;
-  }
-  .stat {
-    padding-inline: 14px;
+    margin: 36px 0 26px;
   }
 }
 @media (max-width: 760px) {
@@ -921,7 +778,7 @@ dialog::backdrop {
     padding: 0;
   }
   .clock {
-    margin: 28px 0 38px;
+    margin: 22px 0 19px;
   }
   .clock > div {
     font-size: 64px;
@@ -929,72 +786,6 @@ dialog::backdrop {
   .clock p {
     margin-top: 11px;
     font-size: 13px;
-  }
-  .cards {
-    gap: 8px;
-  }
-  .stat {
-    border-radius: 15px;
-    min-height: 110px;
-    padding: 12px 10px 10px;
-  }
-  .stat > span {
-    font-size: 12px;
-    gap: 5px;
-  }
-  .stat > span svg {
-    width: 15px;
-    height: 15px;
-  }
-  .stat strong {
-    font-size: 22px;
-    margin-top: 6px;
-  }
-  .stat em {
-    font-size: 12px;
-  }
-  .stat small {
-    font-size: 11px;
-  }
-  .stat .caption {
-    font-size: 11px;
-  }
-  .caption,
-  .miniapps,
-  .segments {
-    height: 20px;
-    gap: 3px;
-    overflow: hidden;
-  }
-  .miniapps .symbol {
-    width: 17px;
-    height: 17px;
-    border-radius: 5px;
-  }
-  .miniapps svg {
-    width: 12px;
-  }
-  .segments i {
-    height: 6px;
-  }
-  .storage {
-    border-radius: 15px;
-    margin-top: 9px;
-    gap: 8px;
-    min-height: 64px;
-    padding: 10px 12px;
-    font-size: 12px;
-  }
-  .storage div {
-    flex-direction: column;
-    align-items: end;
-    gap: 3px;
-  }
-  .storage span {
-    font-size: 12px;
-  }
-  .storage meter {
-    width: 100%;
   }
   section {
     margin-top: 12px;
@@ -1130,21 +921,6 @@ dialog::backdrop {
 @media (max-width: 375px) {
   .wrap {
     padding-inline: 12px;
-  }
-  .stat {
-    padding-inline: 7px;
-  }
-  .stat strong {
-    font-size: 19px;
-  }
-  .stat em {
-    font-size: 11px;
-  }
-  .stat > span {
-    font-size: 11px;
-  }
-  .storage b {
-    max-width: 60px;
   }
   .actions {
     gap: 7px;

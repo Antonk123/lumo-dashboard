@@ -2,16 +2,12 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client';
 import {
   Activity,
-  ArrowDown,
-  ArrowUp,
   ArrowUpRight,
   Boxes,
   ChartNoAxesCombined,
   Check,
   ChevronDown,
-  ChevronLeft,
   ChevronRight,
-  Clock3,
   Cloud,
   Disc3,
   Film,
@@ -44,7 +40,6 @@ import {
 import {
   api,
   ApiError,
-  capacity,
   matching,
   message,
   safeUrl,
@@ -55,9 +50,13 @@ import {
   type User,
 } from './model';
 import './style.css';
+import './groups.css';
 import { Brand, brandIds, brandName, identify } from './library';
 import { Discover, StatusMark, fresh, keyFor, suggested, type Feed } from './discover';
-import { Compass } from 'lucide-react';
+import { WidgetStudio } from './WidgetStudio';
+import { WidgetDeck } from './WidgetDeck';
+import { GroupEditor } from './Groups';
+import { FolderPlus, Compass } from 'lucide-react';
 
 const icons = {
   globe: Globe,
@@ -78,27 +77,7 @@ const icons = {
   disc: Disc3,
 };
 const iconNames = Object.keys(icons);
-const widgetNames: Record<string, string> = {
-  apps: 'Apps',
-  favorites: 'Favorites',
-  system: 'Lumo',
-  storage: 'Storage',
-  clock: 'UTC clock',
-  plex: 'Plex',
-  ha: 'Home Assistant',
-  unifi: 'UniFi',
-};
-const widgetIcons: Record<string, typeof Globe> = {
-  apps: LayoutGrid,
-  favorites: Star,
-  system: Activity,
-  storage: HardDrive,
-  clock: Clock3,
-  plex: Film,
-  ha: House,
-  unifi: Wifi,
-};
-const empty: Dashboard = { theme: 'dark', widgets: [], apps: [], favorites: [] };
+const empty: Dashboard = { theme: 'dark', cards: [], groups: [], widgets: [], apps: [], favorites: [] };
 const localTime = (now: Date, utc = false) =>
   new Intl.DateTimeFormat('en-GB', {
     hour: '2-digit',
@@ -131,7 +110,7 @@ function Dialog({
   useEffect(() => {
     const el = ref.current!;
     el.showModal();
-    if (title !== 'Discover') el.querySelector<HTMLInputElement>('input')?.focus();
+    if (title !== 'Discover' && title !== 'Widgets') el.querySelector<HTMLInputElement>('input')?.focus();
     return () => el.close();
   }, []);
   return (
@@ -413,244 +392,10 @@ function Editor({
     </form>
   );
 }
-function WidgetEditor({
-  admin,
-  active,
-  save,
-  busy,
-}: {
-  admin: boolean;
-  active: string[];
-  save: (widgets: string[]) => void;
-  busy: boolean;
-}) {
-  const [keys, setKeys] = useState(active);
-  function move(k: string, delta: number) {
-    const a = keys.slice(),
-      i = a.indexOf(k);
-    a.splice(i, 1);
-    a.splice(i + delta, 0, k);
-    setKeys(a);
-  }
-  return (
-    <>
-      <p>Three cards per page. Storage stays in a separate row.</p>
-      {[
-        ...keys,
-        ...Object.keys(widgetNames).filter(
-          (k) => !keys.includes(k) && (admin || !['plex', 'ha', 'unifi'].includes(k)),
-        ),
-      ].map((k) => {
-        const Mark = widgetIcons[k],
-          on = keys.includes(k),
-          label = widgetNames[k],
-          i = keys.indexOf(k);
-        return (
-          <div key={k} className="wrow">
-            <Mark />
-            <b>{label}</b>
-            {on && k !== 'storage' && (
-              <>
-                <button disabled={i === 0} aria-label={'Move up ' + label} onClick={() => move(k, -1)}>
-                  <ArrowUp />
-                </button>
-                <button
-                  disabled={i === keys.length - 1 || keys[i + 1] === 'storage'}
-                  aria-label={'Move down ' + label}
-                  onClick={() => move(k, 1)}
-                >
-                  <ArrowDown />
-                </button>
-              </>
-            )}
-            <button
-              className={on ? 'chosen' : ''}
-              aria-label={(on ? 'Remove ' : 'Add ') + label}
-              onClick={() =>
-                setKeys(
-                  on
-                    ? keys.filter((x) => x !== k)
-                    : [...keys.filter((x) => x !== 'storage'), k, ...keys.filter((x) => x === 'storage')],
-                )
-              }
-            >
-              {on ? <Check /> : <Plus />}
-            </button>
-          </div>
-        );
-      })}
-      <button className="primary full" disabled={busy} onClick={() => save(keys)}>
-        Save widgets
-      </button>
-    </>
-  );
-}
-function Cards({
-  data,
-  now,
-  metrics,
-  feed,
-  act,
-}: {
-  data: Dashboard;
-  now: Date;
-  metrics: Metrics | null;
-  feed: Feed | null;
-  act: (k: string) => void;
-}) {
-  const [page, setPage] = useState(0),
-    start = useRef<number | null>(null);
-  const keys = data.widgets.filter((k) => k !== 'storage');
-  const pages = Math.ceil(keys.length / 3);
-  const current = Math.min(page, Math.max(0, pages - 1));
-  const switchPage = (by: number) => setPage((current + pages + by) % pages);
-  const categories = new Set(data.apps.map((a) => a.category)).size;
-  const live = fresh(feed) ? feed?.metrics : undefined;
-  const unavailable: [string, string, string] = [
-    '—',
-    '',
-    feed?.state === 'stale' ? 'Data expired' : 'Unavailable',
-  ];
-  const values: Record<string, [string, string, string]> = {
-    apps: [String(data.apps.length), 'saved', categories === 1 ? '1 category' : `${categories} categories`],
-    favorites: [String(data.favorites.length), 'of 8', 'Pinned to home'],
-    system: [metrics ? 'Online' : 'Unknown', '', metrics ? `v${metrics.version}` : 'Status unavailable'],
-    plex:
-      live?.streams != null
-        ? [
-            String(live.streams),
-            live.streams === 1 ? 'stream' : 'streams',
-            live.plays == null ? 'Active now' : `${live.plays} plays · 24h`,
-          ]
-        : unavailable,
-    ha:
-      live?.lights != null
-        ? [
-            String(live.lights),
-            live.lights === 1 ? 'light on' : 'lights on',
-            live.entities == null ? 'Home Assistant' : `${live.entities} entities`,
-          ]
-        : unavailable,
-    unifi:
-      live?.clients != null
-        ? [
-            String(live.clients),
-            live.clients === 1 ? 'client' : 'clients',
-            live.devices == null ? 'Connected' : `${live.devices} devices`,
-          ]
-        : unavailable,
-    clock: [localTime(now, true), '', 'Universal time'],
-  };
-  const hasDisk = metrics?.free != null && metrics.total != null && metrics.total > 0;
-  return (
-    <>
-      {keys.length > 0 && (
-        <div
-          className="cards"
-          style={{ gridTemplateColumns: `repeat(${Math.min(3, keys.length - current * 3)},minmax(0,1fr))` }}
-          onTouchStart={(e) => {
-            start.current = e.touches[0].clientX;
-          }}
-          onTouchEnd={(e) => {
-            const x = e.changedTouches[0].clientX;
-            if (start.current != null && pages > 1 && Math.abs(start.current - x) > 45)
-              switchPage(start.current > x ? 1 : -1);
-            start.current = null;
-          }}
-        >
-          {keys.slice(current * 3, current * 3 + 3).map((k) => {
-            const Mark = widgetIcons[k],
-              v = values[k];
-            return (
-              <button key={k} data-widget={k} className={'stat widget-' + k} onClick={() => act(k)}>
-                <span>
-                  <Mark />
-                  {widgetNames[k]}
-                </span>
-                <strong>
-                  {v[0]} <em>{v[1]}</em>
-                </strong>
-                <small>{v[2]}</small>
-                {k === 'favorites' ? (
-                  <div className="segments">
-                    {Array.from({ length: 8 }, (_, i) => (
-                      <i key={i} className={i < data.favorites.length ? 'filled' : ''} />
-                    ))}
-                  </div>
-                ) : k === 'apps' ? (
-                  <div className="miniapps">
-                    {data.apps.slice(0, 8).map((a) => (
-                      <SymbolIcon key={a.id} icon={a.icon} />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="caption">
-                    {k === 'system'
-                      ? metrics?.revision.slice(0, 8)
-                      : k === 'clock'
-                        ? now.toLocaleDateString('en', { timeZone: 'UTC' })
-                        : fresh(feed) && feed?.at
-                          ? new Date(feed.at).toLocaleTimeString('en-GB', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                            })
-                          : 'No live data'}
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {pages > 1 && (
-        <div className="pager">
-          <button aria-label="Previous widgets" onClick={() => switchPage(-1)}>
-            <ChevronLeft />
-          </button>
-          {current + 1} of {pages}
-          <button aria-label="Next widgets" onClick={() => switchPage(1)}>
-            <ChevronRight />
-          </button>
-        </div>
-      )}
-      {data.widgets.includes('storage') && (
-        <button data-widget="storage" className="storage" onClick={() => act('storage')}>
-          <HardDrive />
-          <b>Data volume</b>
-          <div>
-            {hasDisk ? (
-              <>
-                <span>
-                  {capacity(metrics.free!)} free of {capacity(metrics.total!)}
-                </span>
-                <meter min={0} max={metrics.total!} value={metrics.free!} />
-              </>
-            ) : (
-              <span>Storage unavailable</span>
-            )}
-          </div>
-        </button>
-      )}
-      {data.widgets.includes('storage') &&
-        fresh(feed) &&
-        feed?.disks.map((d) => (
-          <button key={d.name} data-disk={d.name} className="storage" onClick={() => act('storage')}>
-            <HardDrive />
-            <b>{d.name}</b>
-            <div>
-              <span>
-                {capacity(d.free)} free of {capacity(d.total)}
-              </span>
-              <meter min={0} max={d.total} value={d.free} />
-            </div>
-          </button>
-        ))}
-    </>
-  );
-}
 function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
   const admin = user.role === 'admin';
   const tag = useRef(''),
+    sample = useRef(0),
     generation = useRef(0);
   const [feed, setFeed] = useState<Feed | null>(null),
     [loadError, setLoadError] = useState('');
@@ -661,6 +406,8 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     [panel, setPanel] = useState(''),
     [query, setQuery] = useState(''),
     [active, setActive] = useState<string | null>(null);
+  const [cardId, setCardId] = useState<string>();
+  const [groupId, setGroupId] = useState('');
   const [editing, setEditing] = useState<Entry>(),
     [list, setList] = useState(false),
     [now, setNow] = useState(new Date()),
@@ -686,7 +433,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
   }
   useEffect(() => {
     let live = true;
-    api<Dashboard>('dashboard?layout=2', 'GET', undefined, tag)
+    api<Dashboard>('dashboard?layout=3', 'GET', undefined, tag)
       .then((v) => {
         if (live) {
           setData(v);
@@ -699,17 +446,19 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
           else setLoadError(message(e));
         }
       });
-    const refresh = () =>
-      api<Metrics>('metrics')
+    const refresh = () => {
+      const current = ++sample.current;
+      return api<Metrics>('metrics')
         .then((m) => {
-          if (live) setMetrics(m);
+          if (live && current === sample.current) setMetrics(m);
         })
         .catch((e) => {
-          if (live) {
+          if (live && current === sample.current) {
             setMetrics(null);
             if (e instanceof ApiError && e.status === 401) signedOut();
           }
         });
+    };
     const update = () => {
       if (!document.hidden) {
         setNow(new Date());
@@ -717,7 +466,9 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
         void reloadFeed();
       }
     };
-    update();
+    // A background-opened board still needs an initial sample. Only pause subsequent polling.
+    void refresh();
+    void reloadFeed();
     const tick = setInterval(() => setNow(new Date()), 15000);
     const timer = setInterval(update, 60000);
     document.addEventListener('visibilitychange', update);
@@ -743,7 +494,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        if (!panel && !busy && loaded) show('Search');
+        if (!panel && !busy && loaded && !document.querySelector('dialog[open]')) show('Search');
       }
     };
     document.addEventListener('keydown', key);
@@ -754,6 +505,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     setQuery('');
     setNotice('');
     setPanel(k);
+    setCardId(undefined);
   }
   function edit(a?: Entry) {
     setEditing(a);
@@ -764,7 +516,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     setBusy(true);
     setError('');
     try {
-      const next = await api<Dashboard>('dashboard', 'PUT', { ...data, ...changes }, tag);
+      const next = await api<Dashboard>('dashboard?layout=3', 'PUT', { ...data, ...changes }, tag);
       setData(next);
       if (active && !next.apps.some((a) => a.category === active)) setActive(null);
       if (close) show('');
@@ -815,8 +567,22 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
   const groups = Array.from(new Set(data.apps.map((a) => a.category))).sort((a, b) => a.localeCompare(b));
   const entries =
     page === 'favorites' ? pins : data.apps.filter((a) => active === null || a.category === active);
+  const byId = new Map(data.apps.map((a) => [a.id, a]));
+  const selected = data.groups.find((g) => g.id === groupId);
+  const inFolders = new Set(data.groups.flatMap((g) => g.items));
+  const inOverview = active === null && page !== 'favorites';
+  const singles = inOverview ? entries.filter((a) => !inFolders.has(a.id)) : entries;
+  const memberApps = (ids: string[]) => ids.map((id) => byId.get(id)).filter((a): a is Entry => !!a);
+  function folder(id: string) {
+    setGroupId(id);
+    show('App group');
+  }
+  const freshFeed = admin && fresh(feed) ? feed : null;
   const waiting = suggested(feed, data.apps).length;
   const statusByUrl = new Map((fresh(feed) ? feed?.apps : [])?.map((x) => [keyFor(x.url), x.status]));
+  const groupHits = query.trim()
+    ? data.groups.filter((g) => g.name.toLowerCase().includes(query.trim().toLowerCase()))
+    : [];
   const hit = matching(data.apps, query);
   const linkProps = (a: Entry) => ({
     href: safeUrl(a.url) ?? undefined,
@@ -829,6 +595,31 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
       <Search />
       Search apps and services… <kbd>⌘ K</kbd>
     </button>
+  );
+  const appRow = (a: Entry) => (
+    <article key={a.id}>
+      <a {...linkProps(a)}>
+        <span className="marked">
+          <SymbolIcon icon={a.icon} />
+          {admin && <StatusMark status={statusByUrl.get(keyFor(a.url)) ?? 'unknown'} />}
+        </span>
+        <div>
+          <b>{a.name}</b>
+          <small>{a.description || new URL(a.url).hostname}</small>
+        </div>
+      </a>
+      <button
+        aria-label={(pins.includes(a) ? 'Unfavorite ' : 'Favorite ') + a.name}
+        disabled={busy}
+        className={pins.includes(a) ? 'starred' : ''}
+        onClick={() => favorite(a)}
+      >
+        <Star />
+      </button>
+      <button aria-label={'Edit ' + a.name} onClick={() => edit(a)}>
+        <Pencil />
+      </button>
+    </article>
   );
   const home = page === 'home';
   return (
@@ -872,14 +663,24 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   <div>{localTime(now)}</div>
                   <p>{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
                 </div>
-                <Cards
+                <WidgetDeck
                   data={data}
+                  cards={data.cards}
                   now={now}
                   metrics={metrics}
-                  feed={feed}
-                  act={(k) =>
-                    k === 'apps' || k === 'favorites' ? go(k) : show(k === 'clock' ? 'Widgets' : 'System')
-                  }
+                  feed={freshFeed}
+                  admin={admin}
+                  busy={busy}
+                  navigate={go}
+                  configure={(id) => {
+                    show('Widgets');
+                    setCardId(id);
+                  }}
+                  discover={() => show('Discover')}
+                  favorite={(id) => {
+                    const app = byId.get(id);
+                    if (app) void favorite(app);
+                  }}
                 />
                 {!!waiting && (
                   <button className="inbox" onClick={() => show('Discover')}>
@@ -918,6 +719,20 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   {page === 'favorites' ? 'Favorites' : 'All apps'} <em>{entries.length}</em>
                 </h2>
                 <div className="controls">
+                  {page !== 'favorites' && data.apps.length > 0 && data.groups.length < 32 && (
+                    <button
+                      className="groupAdd"
+                      aria-label="New group"
+                      title="New group"
+                      onClick={() => {
+                        setGroupId('');
+                        show('New group');
+                      }}
+                    >
+                      <FolderPlus />
+                      <span>Group</span>
+                    </button>
+                  )}
                   <button className="discover-btn" aria-label="Discover" onClick={() => show('Discover')}>
                     <Compass />
                     <span>Discover</span>
@@ -929,9 +744,9 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   >
                     {list ? <LayoutGrid /> : <List />}
                   </button>
-                  <button className="add" onClick={() => edit()}>
+                  <button className="add" aria-label="Add app" onClick={() => edit()}>
                     <Plus />
-                    Add app
+                    <span>Add app</span>
                   </button>
                 </div>
               </div>
@@ -968,31 +783,31 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                 </div>
               ) : (
                 <div className={'grid ' + (list ? 'list' : '')}>
-                  {entries.map((a) => (
-                    <article key={a.id}>
-                      <a {...linkProps(a)}>
-                        <span className="marked">
-                          <SymbolIcon icon={a.icon} />
-                          {admin && <StatusMark status={statusByUrl.get(keyFor(a.url)) ?? 'unknown'} />}
-                        </span>
-                        <div>
-                          <b>{a.name}</b>
-                          <small>{a.description || new URL(a.url).hostname}</small>
-                        </div>
-                      </a>
+                  {inOverview &&
+                    data.groups.map((g) => (
                       <button
-                        aria-label={(pins.includes(a) ? 'Unfavorite ' : 'Favorite ') + a.name}
-                        disabled={busy}
-                        className={pins.includes(a) ? 'starred' : ''}
-                        onClick={() => favorite(a)}
+                        key={g.id}
+                        className="appGroup"
+                        aria-label={'Open group ' + g.name}
+                        onClick={() => folder(g.id)}
                       >
-                        <Star />
+                        <span className="groupMosaic">
+                          {memberApps(g.items)
+                            .slice(0, 4)
+                            .map((a) => (
+                              <SymbolIcon key={a.id} icon={a.icon} />
+                            ))}
+                        </span>
+                        <span>
+                          <b>{g.name}</b>
+                          <small>
+                            {g.items.length} {g.items.length === 1 ? 'app' : 'apps'}
+                          </small>
+                        </span>
+                        <ChevronRight />
                       </button>
-                      <button aria-label={'Edit ' + a.name} onClick={() => edit(a)}>
-                        <Pencil />
-                      </button>
-                    </article>
-                  ))}
+                    ))}
+                  {singles.map(appRow)}
                 </div>
               )}
             </section>
@@ -1033,6 +848,21 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
               Icon={SymbolIcon}
             />
           )}
+          {panel === 'App group' && selected && (
+            <>
+              <div className="between folderTitle">
+                <h3>{selected.name}</h3>
+                <button onClick={() => show('Edit group')} disabled={busy}>
+                  <Settings2 />
+                  Edit group
+                </button>
+              </div>
+              <div className="folderEntries">{memberApps(selected.items).map(appRow)}</div>
+            </>
+          )}
+          {(panel === 'New group' || panel === 'Edit group') && (
+            <GroupEditor data={data} busy={busy} group={selected} save={(groups) => save({ groups })} />
+          )}
           {panel === 'Search' && (
             <>
               <input
@@ -1045,30 +875,42 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   if (e.key === 'Escape') {
                     e.preventDefault();
                     show('');
-                  } else if (e.key === 'Enter' && hit.length)
-                    e.currentTarget.parentElement?.querySelector('a')?.click();
+                  } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    e.currentTarget.parentElement?.querySelector<HTMLElement>('.result')?.click();
+                  }
                 }}
               />
-              {hit.length ? (
-                hit.map((a) => (
-                  <a className="result" {...linkProps(a)} key={a.id}>
-                    <SymbolIcon icon={a.icon} />
-                    <b>{a.name}</b>
-                    <small>{a.category}</small>
-                    <ArrowUpRight />
-                  </a>
-                ))
-              ) : (
-                <p>No matching apps.</p>
-              )}
+              {groupHits.map((g) => (
+                <button key={g.id} className="result" onClick={() => folder(g.id)}>
+                  <Folder />
+                  <b>{g.name}</b>
+                  <small>Group</small>
+                  <ChevronRight />
+                </button>
+              ))}
+              {hit.length
+                ? hit.map((a) => (
+                    <a className="result" {...linkProps(a)} key={a.id}>
+                      <SymbolIcon icon={a.icon} />
+                      <b>{a.name}</b>
+                      <small>{a.category}</small>
+                      <ArrowUpRight />
+                    </a>
+                  ))
+                : !groupHits.length && <p>No matching apps.</p>}
             </>
           )}
           {panel === 'Widgets' && (
-            <WidgetEditor
+            <WidgetStudio
+              cards={data.cards}
+              feed={freshFeed}
+              metrics={metrics}
               admin={admin}
-              active={data.widgets}
               busy={busy}
-              save={(widgets) => save({ widgets })}
+              initialId={cardId}
+              close={() => show('')}
+              save={(cards) => save({ cards })}
             />
           )}
           {panel === 'Favorites' && (
@@ -1102,6 +944,9 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
               remove={() =>
                 save({
                   apps: data.apps.filter((x) => x.id !== editing?.id),
+                  groups: data.groups
+                    .map((g) => ({ ...g, items: g.items.filter((id) => id !== editing?.id) }))
+                    .filter((g) => g.items.length > 0),
                   favorites: data.favorites.filter((x) => x !== editing?.id),
                 })
               }

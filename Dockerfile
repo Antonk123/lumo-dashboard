@@ -18,7 +18,7 @@ ARG REVISION
 LABEL org.opencontainers.image.revision=$REVISION
 WORKDIR /app
 RUN mkdir /app/data && chown node:node /app/data && test -n "$REVISION" && printf '%s' "$REVISION" > /app/revision.txt
-COPY server.mjs api.mjs discovery.mjs package.json ./
+COPY server.mjs api.mjs discovery.mjs layout.mjs package.json ./
 COPY --from=web /build/dist ./dist
 COPY --from=runtime-deps /build/node_modules ./node_modules
 ENV UV_THREADPOOL_SIZE=2 HOST=0.0.0.0 DATA_DIR=/app/data

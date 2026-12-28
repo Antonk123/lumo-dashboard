@@ -2,6 +2,16 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { discovery } from './discovery.mjs';
+import {
+  isBase,
+  memberCard,
+  project,
+  reconcile,
+  validCards,
+  validGroups,
+  validText,
+  widgetIds,
+} from './layout.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { promisify } from 'node:util';
 import cookie from '@fastify/cookie';
@@ -45,15 +55,6 @@ function validCredentials(body) {
   );
 }
 
-function validText(value, maxLength, optional = false) {
-  return (
-    typeof value === 'string' &&
-    value.isWellFormed() &&
-    [...value].length <= maxLength &&
-    (optional || value.trim().length > 0)
-  );
-}
-
 function validUrl(value) {
   if (typeof value !== 'string' || /[\s\\\x00-\x1f]/.test(value)) return false;
   // Require an explicit authority, including rejecting empty userinfo (https://@host).
@@ -77,7 +78,6 @@ function validApp(app) {
   );
 }
 
-const widgetIds = new Set(['apps', 'favorites', 'system', 'storage', 'clock', 'plex', 'ha', 'unifi']);
 function validSelection(items, allowed, limit) {
   return (
     Array.isArray(items) &&
@@ -100,6 +100,15 @@ function validDashboard(body) {
   );
 }
 
+function parseDashboard(body, v3) {
+  if (!v3) return validDashboard(body) ? { doc: body } : null;
+  const { cards, groups, ...base } = body ?? {};
+  if (!validCards(cards)) return null;
+  const doc = { ...base, widgets: project(cards) };
+  if (!validDashboard(doc) || !validGroups(groups, doc.apps)) return null;
+  return { doc, layout: { cards, groups } };
+}
+
 function initialize(db, codePath) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -116,6 +125,10 @@ function initialize(db, codePath) {
     CREATE TABLE IF NOT EXISTS integration_layouts (
       user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       widgets TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS dashboard_layouts_v3 (
+      user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      data TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS sessions (
       token_hash BLOB PRIMARY KEY,
@@ -274,13 +287,16 @@ export async function registerApi(app, directory, metrics) {
         if (request.lumoUser.role !== 'admin') return reply.code(403).send({ error: 'Admin required.' });
         return discovery(directory);
       });
-      const isBase = (k) => !['plex', 'ha', 'unifi'].includes(k);
-      function dashboard(id, extended = true) {
+      function savedLayout(id) {
+        const row = db.prepare('SELECT data FROM dashboard_layouts_v3 WHERE user_id = ?').get(id);
+        return row && JSON.parse(row.data);
+      }
+      function dashboard({ id, role }, version) {
         const row = db.prepare('SELECT data FROM dashboards WHERE user_id = ?').get(id);
         const doc = row
           ? JSON.parse(row.data)
           : { apps: [], favorites: [], widgets: ['apps', 'favorites', 'system'], theme: 'dark' };
-        if (extended && row) {
+        if (role === 'admin' && (version === '2' || version === '3') && row) {
           const layout = db.prepare('SELECT widgets FROM integration_layouts WHERE user_id = ?').get(id);
           if (layout) {
             const full = JSON.parse(layout.widgets);
@@ -288,7 +304,34 @@ export async function registerApi(app, directory, metrics) {
             if (JSON.stringify(full.filter(isBase)) === JSON.stringify(doc.widgets)) doc.widgets = full;
           }
         }
-        return doc;
+        if (version !== '3') return doc;
+        return { ...doc, ...reconcile(doc, savedLayout(id), role) };
+      }
+      function saveDashboard({ id, role }, prior, doc, layout) {
+        const legacy = doc.widgets.filter(isBase);
+        db.prepare(
+          `INSERT INTO dashboards (user_id, data) VALUES (?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET data = excluded.data`,
+        ).run(id, JSON.stringify({ ...doc, widgets: legacy }));
+        if (legacy.length !== doc.widgets.length) {
+          db.prepare(
+            `INSERT INTO integration_layouts (user_id, widgets) VALUES (?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET widgets = excluded.widgets`,
+          ).run(id, JSON.stringify(doc.widgets));
+        } else db.prepare('DELETE FROM integration_layouts WHERE user_id = ?').run(id);
+
+        if (!layout) {
+          const saved = savedLayout(id);
+          if (!saved) return;
+          // Reconcile both sides so a rollback followed by a legacy PUT cannot revive stale data.
+          const current = reconcile(prior, saved, role);
+          layout = reconcile(doc, current, role);
+        }
+        db.prepare(
+          `INSERT INTO dashboard_layouts_v3 (user_id, data) VALUES (?, ?)
+          ON CONFLICT(user_id) DO UPDATE SET data = excluded.data
+          WHERE data <> excluded.data`,
+        ).run(id, JSON.stringify(layout));
       }
       const tag = (id, doc) =>
         '"' +
@@ -297,46 +340,47 @@ export async function registerApi(app, directory, metrics) {
           .digest('hex') +
         '"';
       api.get('/dashboard', { preHandler: authenticate }, async (request, reply) => {
-        const doc = dashboard(request.lumoUser.id, request.query.layout === '2');
+        const doc = dashboard(request.lumoUser, request.query.layout);
         reply.header('ETag', tag(request.lumoUser.id, doc));
         return doc;
       });
-      api.put('/dashboard', { preHandler: authenticate }, async (request, reply) => {
-        if (!validDashboard(request.body)) return reply.code(400).send({ error: 'Invalid dashboard.' });
-        const id = request.lumoUser.id;
-        const widgets = request.body.widgets;
-        const legacy = widgets.filter(isBase);
-        if (legacy.length !== widgets.length && request.lumoUser.role !== 'admin')
-          return reply.code(403).send({ error: 'Admin required.' });
-        // Synchronous compare + write, including the rollback-safe v0.1 projection.
+      api.put('/dashboard', { preHandler: authenticate, bodyLimit: 1024 * 1024 }, async (request, reply) => {
+        const v3 = request.query.layout === '3';
+        const parsed = parseDashboard(request.body, v3);
+        if (!parsed) return reply.code(400).send({ error: 'Invalid dashboard.' });
+        const { id, role } = request.lumoUser;
+        const { doc, layout } = parsed;
+        const privileged = layout ? !layout.cards.every(memberCard) : !doc.widgets.every(isBase);
+        if (role !== 'admin' && privileged) return reply.code(403).send({ error: 'Admin required.' });
+        // Compare and write all three representations in one synchronous transaction.
         db.exec('BEGIN IMMEDIATE');
         try {
-          const prior = dashboard(id);
+          const prior = dashboard(request.lumoUser, v3 ? '3' : '2');
           const match = request.headers['if-match'];
           if (
-            match !== undefined
-              ? match !== tag(id, prior)
-              : prior.widgets.some((k) => !isBase(k)) || legacy.length !== widgets.length
+            v3 || match !== undefined ? match !== tag(id, prior) : !prior.widgets.every(isBase) || privileged
           ) {
             db.exec('ROLLBACK');
             return reply.code(412).send({ error: 'Your dashboard changed. Reload before saving.' });
           }
-          db.prepare(
-            `INSERT INTO dashboards (user_id, data) VALUES (?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET data = excluded.data`,
-          ).run(id, JSON.stringify({ ...request.body, widgets: legacy }));
-          if (legacy.length !== widgets.length) {
-            db.prepare(
-              `INSERT INTO integration_layouts (user_id,widgets) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET widgets=excluded.widgets`,
-            ).run(id, JSON.stringify(widgets));
-          } else db.prepare('DELETE FROM integration_layouts WHERE user_id=?').run(id);
+          if (!v3 && JSON.stringify(doc.widgets) !== JSON.stringify(prior.widgets)) {
+            // A v2 ETag cannot detect v3-only edits. Reject destructive changes from old tabs.
+            const current = reconcile(prior, savedLayout(id), role);
+            const plain = reconcile(prior, null, role);
+            if (JSON.stringify(current.cards) !== JSON.stringify(plain.cards)) {
+              db.exec('ROLLBACK');
+              return reply.code(412).send({ error: 'Reload Lumo before changing your widgets.' });
+            }
+          }
+          saveDashboard(request.lumoUser, prior, doc, layout);
           db.exec('COMMIT');
         } catch (error) {
           if (db.isTransaction) db.exec('ROLLBACK');
           throw error;
         }
-        reply.header('ETag', tag(id, request.body));
-        return request.body;
+        const result = v3 ? { ...doc, ...layout } : doc;
+        reply.header('ETag', tag(id, result));
+        return result;
       });
     },
     { prefix: '/api' },

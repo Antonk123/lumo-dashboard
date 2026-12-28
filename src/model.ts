@@ -9,7 +9,8 @@ export type Entry = {
   icon: string;
 };
 export type Theme = 'system' | 'light' | 'dark';
-export type Dashboard = { apps: Entry[]; favorites: string[]; widgets: string[]; theme: Theme };
+import type { Layout } from './studio';
+export type Dashboard = Layout & { apps: Entry[]; favorites: string[]; widgets: string[]; theme: Theme };
 export type Metrics = { version: string; revision: string; free: number | null; total: number | null };
 export class ApiError extends Error {
   constructor(
