@@ -4,6 +4,12 @@ Each account owns its shortcuts, groups and widget instances. Use **New group** 
 
 **Widgets** edits a draft. The library can add the same type multiple times. Overview cards page in sets of three. Storage and Proxmox stay visible when changing pages. Configure a storage card for up to three volumes; add another card to show more. Space is **free**, not used. Do not add two mounts of the same volume as separate capacity. Pick stable IDs so a missing disk never silently changes identity. Measured values are not substituted for missing samples. Standard accounts do not have access to operator telemetry.
 
+## Choose the volumes on a Storage card
+
+Choose **Select drives** on the card. **Automatic** shows the app data filesystem followed by the first available operator volumes, up to three in total. For a fixed selection, remove a drive with the minus button before adding another if all three slots are occupied. This only changes your card, never the disks. Use the arrows to reorder drives and the label fields to rename them for this card.
+
+Set the warning threshold as a percentage of *free* space. Choose **Save changes** when editing from the card, or **Apply** and then **Save widgets** when editing through the library. Your other cards and other users' selections stay separate.
+
 ## Optional operator data
 
 All measurement fields below are optional extensions of the [discovery snapshot](DISCOVERY.md). Use a trusted local exporter; the application does not contact providers or need privileged mounts. The example Python collector exports the basic counters and volumes. The extended sources require an operator adapter. No credentials, URLs in labels, client names, personal sensor identifiers, monitor messages, titles or session records. Keep the **entire** feed under 512 KiB. An out-of-date feed loses its readings after five minutes. Omit a failed source instead of carrying old readings into a new snapshot.
