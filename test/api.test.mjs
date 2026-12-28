@@ -232,7 +232,7 @@ test('attention Hermes requires active local worker, owner and a watched check; 
   const selection = await watchSave(f, owner, ['monitor:m1']);
   assert.equal(selection.statusCode, 200);
   assert.equal(selection.json().checks[0].url, 'https://kuma.example.test/');
-  const request = { key: 'monitor:m1' }, dir = join(f.dir, 'attention-hermes');
+  const request = { key: 'monitor:m1', message: '  What can I check next?\n\tKeep it brief. 🔧  ' }, dir = join(f.dir, 'attention-hermes');
   const submit = (body, headers = { cookie: owner }) => f.send('attention/hermes', body, headers);
   denied(await submit(request, {}), 401);
   denied(await submit(request, { cookie: member }), 403);
@@ -244,7 +244,8 @@ test('attention Hermes requires active local worker, owner and a watched check; 
   await writeFile(join(dir, 'heartbeat.json'), JSON.stringify({ version: 1, at: Date.now() }), { mode: 0o600 });
   denied(await submit(request), 503);
   await writeFile(join(dir, 'heartbeat.json'), JSON.stringify({ version: 1, generation, at: Date.now() }), { mode: 0o600 });
-  denied(await submit({ key: 'disk:v1' }), 404);
+  denied(await submit({ ...request, key: 'disk:v1' }), 404);
+  denied(await submit({ key: request.key }), 400);
   denied(await submit({ ...request, prompt: 'arbitrary text' }), 400);
   denied(await submit(request, { cookie: owner, origin: 'https://another.example.test' }), 403);
   const replies = await Promise.all([submit(request), submit(request)]);
@@ -252,18 +253,59 @@ test('attention Hermes requires active local worker, owner and a watched check; 
   const job = replies.find(r=>r.statusCode===202).json().job;
   assert.equal(job.state, 'queued');
   const event = JSON.parse(await readFile(join(dir,'request.json'), 'utf8'));
-  assert.deepEqual(Object.keys(event).sort(), ['at','generation','id','key','label','queuedAt','source','state','summary','version']);
+  assert.deepEqual(Object.keys(event).sort(), ['generation','id','key','message','queuedAt','version']);
+  assert.equal(event.version, 2);
   assert.equal(event.generation, generation);
   assert.equal(event.id, job.id);
-  assert.equal(event.label, 'Media main');
+  assert.equal(event.message, request.message);
   assert.ok(!JSON.stringify(event).includes('example.test'));
   assert.equal((await stat(join(dir, 'request.json'))).mode & 0o777, 0o600);
   await f.restart();
+  assert.deepEqual((await f.get('attention', owner)).json().job, job);
   await writeFile(join(dir, 'result.json'), JSON.stringify({version:1,id:randomBytes(16).toString('hex'),state:'completed',answer:'Mismatched'}), { mode: 0o600 });
   assert.equal((await f.get('attention', owner)).json().job.state, 'queued');
   await writeFile(join(dir, 'result.json'), JSON.stringify({version:1,id:event.id,state:'completed',answer:'Verify the monitor.'}), { mode: 0o600 });
   assert.deepEqual((await f.get('attention', owner)).json().job, {...job,state:'completed',answer:'Verify the monitor.'});
+  const unicodeAnswer = '🔧'.repeat(499) + 'a';
+  for (const [answer, expected] of [[unicodeAnswer, { ...job, state: 'completed', answer: unicodeAnswer }], [unicodeAnswer + 'b', job]]) {
+    await writeFile(join(dir, 'result.json'), JSON.stringify({ version: 1, id: event.id, state: 'completed', answer }), { mode: 0o600 });
+    assert.deepEqual((await f.get('attention', owner)).json().job, expected);
+  }
+  await writeFile(join(dir, 'result.json'), JSON.stringify({ version: 1, id: event.id, state: 'completed', answer: unicodeAnswer }), { mode: 0o600 });
   denied(await submit(request), 429);
+});
+
+test('attention Hermes requires 1–600 UTF-8 bytes of safe visible text, not an escaped-body length', async t => {
+  const f = await fixture(t), owner = cookieOf(await f.setup());
+  await watchFeed(f);
+  await watchSave(f, owner, ['monitor:m1']);
+  const dir = join(f.dir, 'attention-hermes');
+  await mkdir(dir, { mode: 0o700 });
+  await writeFile(join(dir, 'heartbeat.json'), JSON.stringify({ version: 1, generation: randomUUID(), at: Date.now() }), { mode: 0o600 });
+  const send = message => f.send('attention/hermes', { key: 'monitor:m1', message }, { cookie: owner });
+  for (const message of [null, 1, [], {}, '', ' \t\n\u00a0', '🔧'.repeat(150) + 'x',
+    'check\x00', 'check\x1b', 'check\r', 'check\u0085', 'check\u202e', 'check\ud800', '\u200d',
+    '  /status', 'Check @file:example', 'Check\n@folder:example', '@url:https://example.invalid/',
+    '@git:HEAD', '@diff', '@staged']) {
+    denied(await send(message), 400);
+  }
+  await assert.rejects(stat(join(dir, 'request.json')), { code: 'ENOENT' });
+  const message = '🔧'.repeat(150);
+  assert.equal((await send(message)).statusCode, 202);
+  assert.equal(JSON.parse(await readFile(join(dir, 'request.json'), 'utf8')).message, message);
+});
+
+test('attention Hermes keeps the previous protocol result visible without exposing its request metadata', async t => {
+  const f = await fixture(t), owner = cookieOf(await f.setup());
+  const dir = join(f.dir, 'attention-hermes'), generation = randomUUID(), id = randomUUID(), queuedAt = Date.now();
+  await mkdir(dir, { mode: 0o700 });
+  const write = (name, value) => writeFile(join(dir, name), JSON.stringify(value), { mode: 0o600 });
+  await write('heartbeat.json', { version: 1, generation, at: queuedAt });
+  await write('request.json', { version: 1, id, key: 'backup', generation, queuedAt, label: 'Backup jobs',
+    source: 'Proxmox Backup Server', state: 'warning', summary: '2 backup jobs failed in the last 24h', at: queuedAt });
+  await write('result.json', { version: 1, id, state: 'completed', answer: 'Stored result.' });
+  const view = (await f.get('attention', owner)).json();
+  assert.deepEqual(view.job, { id, key: 'backup', state: 'completed', answer: 'Stored result.' });
 });
 
 test('attention Hermes ignores a linked spool directory and does not create it on behalf of the worker', async t => {
@@ -276,7 +318,7 @@ test('attention Hermes ignores a linked spool directory and does not create it o
   await symlink(target,join(f.dir,'attention-hermes'));
   const info=(await f.get('attention',cookie)).json();
   assert.equal(info.agentAvailable,false);
-  denied(await f.send('attention/hermes',{key:'monitor:m1'},{cookie}),503);
+  denied(await f.send('attention/hermes',{key:'monitor:m1',message:'What can I check?'},{cookie}),503);
   await assert.rejects(stat(join(target,'request.json')), {code:'ENOENT'});
 });
 

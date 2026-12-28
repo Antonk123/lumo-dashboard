@@ -143,6 +143,35 @@ section.attention-strip {
   border-top: 1px solid var(--line);
 }
 .attention-editor-status { flex: 0 0 100%; font-size: 13px; }
+.attention-question-context { justify-content: space-between; gap: 8px; overflow-wrap: anywhere; }
+.attention-suggestions { display: flex; flex-wrap: wrap; gap: 6px; }
+.attention-suggestions button {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  line-height: 1.2;
+  text-align: left;
+  white-space: normal;
+}
+.attention-question { display: grid; min-width: 0; gap: 7px; }
+.attention-question label { font-size: 14px; font-weight: 600; }
+.attention-question textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 9px 10px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font: inherit;
+  font-size: 16px;
+}
+.attention-question textarea:focus-visible { outline: 2px solid var(--attention-action); outline-offset: -2px; }
+.attention-question p { font-size: 13px; }
 .attention-sheet .primary.attention-primary {
   margin-left: auto;
   min-height: 44px;

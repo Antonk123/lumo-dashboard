@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One poll of the operator-owned Lumo → Hermes observation handoff (POSIX)."""
+"""One poll of the operator-owned Lumo → Hermes question handoff (POSIX)."""
 
 import argparse
 import errno
@@ -22,10 +22,14 @@ import unicodedata
 from contextlib import closing, contextmanager
 
 VERSION = 1
+MESSAGE_VERSION = 2
+MAX_MESSAGE_BYTES = 600
 MAX_HEARTBEAT_AGE_MS = 150_000
 MAX_CLOCK_SKEW_MS = 30_000
 MAX_REQUEST_AGE_MS = 600_000
 MAX_JSON_BYTES = 4096
+# ASCII-escaped supplementary code points need 12 bytes each, plus receipt fields.
+MAX_RESULT_JSON_BYTES = 8192
 MAX_ANSWER_CHARS = 500
 MAX_RUN_BYTES = 65_536
 MAX_RUN_SECONDS = 45
@@ -34,7 +38,10 @@ UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 KEY = re.compile(r'(?:monitor|disk):[A-Za-z0-9_-]{1,64}|backup')
 SOURCE_BY_KEY = {'monitor': 'Uptime Kuma', 'disk': 'Storage collector', 'backup': 'Proxmox Backup Server'}
 OBSERVATION_STATES = ('down', 'warning', 'stale', 'unknown', 'ok')
-REQUEST_FIELDS = {'version', 'id', 'generation', 'key', 'label', 'source', 'state', 'summary', 'at', 'queuedAt'}
+MESSAGE_FIELDS = {'version', 'id', 'generation', 'key', 'message', 'queuedAt'}
+LEGACY_FIELDS = {'version', 'id', 'generation', 'key', 'label', 'source', 'state', 'summary', 'at', 'queuedAt'}
+HERMES_DIRECTIVE = re.compile(r'@(?:(?:file|folder|git|url):|(?:diff|staged)\b)', re.ASCII)
+JOINERS = '\u200c\u200d'
 DISK_SUMMARY = re.compile(r'([0-9]{1,3}(?:\.[0-9])?)% free · warns below ([0-9]{1,3}(?:\.[0-9])?)%')
 BACKUP_FAILED = re.compile(r'([0-9]{1,16}) backup jobs? failed in the last 24h')
 BACKUP_SUCCESS = re.compile(r'([0-9]{1,16}) successful backup jobs? in the last 24h · no failures reported')
@@ -71,7 +78,7 @@ def _unique_object(items):
     return result
 
 
-def _read_json(path, limit=MAX_JSON_BYTES):
+def _read_json(path, limit=MAX_JSON_BYTES, *, version=VERSION):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except FileNotFoundError:
@@ -92,7 +99,7 @@ def _read_json(path, limit=MAX_JSON_BYTES):
         value = json.loads(raw.decode('utf-8'), object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
         raise InvalidSpool from None
-    if not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != VERSION:
+    if not isinstance(value, dict) or type(value.get('version')) is not int or value['version'] != version:
         raise InvalidSpool
     return value
 
@@ -107,21 +114,40 @@ def _text(value, limit):
             and all(char not in '\u2028\u2029' for char in value))
 
 
-def _request(value):
-    if (set(value) != REQUEST_FIELDS
+def _valid_message(value):
+    if (not isinstance(value, str) or not value.replace(JOINERS[0], '').replace(JOINERS[1], '').strip()
+            or value.lstrip().startswith('/') or HERMES_DIRECTIVE.search(value)):
+        return False
+    # The pinned safe-mode route still expands built-in context references before
+    # inference. Reject the syntax rather than escape it or add a hidden wrapper.
+    if any((unicodedata.category(char) in ('Cc', 'Cf', 'Cs') and char not in '\t\n' + JOINERS)
+           or char in '\u2028\u2029' for char in value):
+        return False
+    return len(value.encode('utf-8')) <= MAX_MESSAGE_BYTES
+
+
+def _request(value, *, version):
+    if (set(value) != (MESSAGE_FIELDS if version == MESSAGE_VERSION else LEGACY_FIELDS)
             or not isinstance(value['id'], str) or not UUID.fullmatch(value['id'])
             or not isinstance(value['generation'], str) or not UUID.fullmatch(value['generation'])
             or not isinstance(value['key'], str) or not KEY.fullmatch(value['key'])
-            or value['source'] != SOURCE_BY_KEY[value['key'].partition(':')[0]]
+            or not _epoch(value['queuedAt'])):
+        raise InvalidSpool
+    if version == MESSAGE_VERSION:
+        if not _valid_message(value['message']):
+            raise InvalidSpool
+    elif (value['source'] != SOURCE_BY_KEY[value['key'].partition(':')[0]]
             or value['state'] not in OBSERVATION_STATES
             or not _text(value['label'], 64) or not value['label'].strip() or not _text(value['summary'], 180)
-            or (value['at'] is not None and not _epoch(value['at'])) or not _epoch(value['queuedAt'])):
+            or (value['at'] is not None and not _epoch(value['at']))):
         raise InvalidSpool
     return value
 
 
 def _prompt(request):
-    # No key, UUID, label or free text ever enters the model prompt.
+    if request['version'] == MESSAGE_VERSION:
+        return request['message']
+    # Legacy rollback only: no key, UUID, label or free text enters this prompt.
     observation = {field: request[field] for field in ('source', 'state', 'at')}
     if request['key'].startswith('disk:'):
         match = DISK_SUMMARY.fullmatch(request['summary'])
@@ -240,11 +266,14 @@ def _journal(path):
         os.close(fd)
 
 
-def consume(spool_dir, journal_dir, runner, *, now_ms=None):
-    """Poll a local spool once. runner(fixed_prompt) returns answer text or raises.
+def consume(spool_dir, journal_dir, runner, *, now_ms=None, request_version=MESSAGE_VERSION):
+    """Poll one request. runner(prompt) returns answer text or raises.
 
+    The bridge can select v1 only for the reviewed rollback producer.
     Return a fixed outcome code; publish only via result.json, never stdout.
     """
+    if type(request_version) is not int or request_version not in (VERSION, MESSAGE_VERSION):
+        return 'invalid-spool'
     spool, journal = Path(spool_dir), Path(journal_dir)
     try:
         st = spool.stat(follow_symlinks=False)
@@ -266,10 +295,10 @@ def consume(spool_dir, journal_dir, runner, *, now_ms=None):
         with _journal(journal) as db:
             if db is None:
                 return 'busy'
-            request = _read_json(spool / 'request.json')
+            request = _read_json(spool / 'request.json', version=request_version)
             if request is None:
                 return 'idle'
-            request = _request(request)
+            request = _request(request, version=request_version)
             if request['generation'] != heartbeat['generation']:
                 return 'disabled'
             if request['queuedAt'] > now_ms + MAX_CLOCK_SKEW_MS:
@@ -284,7 +313,7 @@ def consume(spool_dir, journal_dir, runner, *, now_ms=None):
 def _consume(db, spool, request, runner, *, expired):
     request_id = request['id']
     result_path = spool / 'result.json'
-    previous = _read_json(result_path)
+    previous = _read_json(result_path, MAX_RESULT_JSON_BYTES)
     fingerprint = hashlib.sha256(_json(request).encode('ascii')).digest()
     row = db.execute('SELECT snapshot, result FROM claims WHERE id = ?', (request_id,)).fetchone()
     if row is not None and row[0] != fingerprint:
@@ -312,7 +341,7 @@ def _consume(db, spool, request, runner, *, expired):
         result = json.loads(row[1])
     with db:
         db.execute('UPDATE claims SET result = ? WHERE id = ?', (_json(result), request_id))
-    if _read_json(spool / 'request.json') != request:
+    if _read_json(spool / 'request.json', version=request['version']) != request:
         return 'superseded'
     _publish(result_path, result)
     return result['state']
@@ -416,7 +445,7 @@ def main(argv=None):
             print('Journal provisioning refused.', file=sys.stderr)
             return 2
         return 0
-    parser = argparse.ArgumentParser(description='Poll one manual Lumo observation. Never publishes a heartbeat.')
+    parser = argparse.ArgumentParser(description='Poll one manual Lumo question. Never publishes a heartbeat.')
     parser.add_argument('--spool-dir', required=True, type=Path)
     parser.add_argument('--journal-dir', required=True, type=Path)
     parser.add_argument('--reviewed-hermes', required=True, type=Path,

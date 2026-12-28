@@ -214,17 +214,51 @@ try {
   await button('Inspect Plex · Main', watch).click();
   await button('Ask Hermes', detail).click();
   const confirm = dialog('Ask Hermes');
-  await visible(confirm.getByText(/fixed Hermes agent/));
-  await visible(confirm.getByText(/source, status, observed time/));
+  const question = confirm.getByRole('textbox', { name: 'Your question' });
+  const send = button('Send to Hermes', confirm);
+  await visible(question);
+  assert.equal(await question.inputValue(), '');
+  assert.ok(await send.isDisabled());
+  await visible(confirm.getByText('Plex · Main', { exact: true }));
+  await visible(confirm.getByText('Down', { exact: true }));
+  await button('What should I check first?', confirm).click();
+  assert.match(await question.inputValue(), /Plex · Main.*What should I check first\?/s);
+  assert.doesNotMatch(await question.inputValue(), /https?:\/\//);
+  assert.deepEqual(handoffs, [], 'selecting a suggestion does not send');
   await shot('attention-confirm');
-  assert.deepEqual(handoffs, [], 'opening confirmation must not POST');
   await button('Cancel', confirm).click();
   await visible(detail.getByText('Snapshot time', { exact: true }));
   assert.deepEqual(handoffs, [], 'cancel must not POST');
+  await button('Back to watchlist', detail).click();
+  await button('Inspect DATA2', watch).click();
+  const diskDetail = dialog('DATA2');
+  await button('Ask Hermes', diskDetail).click();
+  await button('When should I free up space?', confirm).click();
+  assert.match(await question.inputValue(), /DATA2.*warned about free space.*When should I free up space\?/s);
+  assert.doesNotMatch(await question.inputValue(), /7%|1\.12/);
+  await button('Cancel', confirm).click();
+  await button('Back to watchlist', diskDetail).click();
+  await button('Inspect Plex · Main', watch).click();
   await button('Ask Hermes', detail).click();
-  await button('Queue analysis', confirm).click();
+  assert.equal(await question.inputValue(), '');
+  await question.fill('  \n  ');
+  assert.ok(await send.isDisabled());
+  await question.fill('å'.repeat(301));
+  assert.ok(await send.isDisabled(), 'Unicode byte limit must match the transport');
+  for (const invalid of ['  /help', `Explain ${String.fromCharCode(64)}file:example.txt`, '\u200d', 'hello\u202eworld']) {
+    await question.fill(invalid);
+    assert.ok(await send.isDisabled(), 'file references, commands and invisible-only text must not be sent');
+  }
+  const providerNotice = confirm.getByText(/model provider/);
+  await question.fill('Is my backup okay?');
+  await visible(providerNotice);
+  await button('Does this need my attention now?', confirm).click();
+  assert.match(await question.inputValue(), /Plex · Main.*Does this need my attention now\?/s);
+  const edited = 'What would you check first for this monitor?';
+  await question.fill(edited);
+  await send.click();
   await visible(detail.getByText('Hermes request queued', { exact: true }));
-  assert.deepEqual(handoffs, [{ key: checks[2].key }]);
+  assert.deepEqual(handoffs, [{ key: checks[2].key, message: edited }]);
   await visible(detail.getByText(/Not yet confirmed by Hermes/));
   await visible(detail.getByText(/The analysis will appear here.*Watchlist → View Hermes request/));
   assert.ok(await button('Ask Hermes', detail).isDisabled());
@@ -246,7 +280,8 @@ try {
   assert.equal(await plain.textContent(), answer);
   assert.equal(await plain.locator('a, strong').count(), 0);
   await button('Ask Hermes', detail).click();
-  await button('Queue analysis', confirm).click();
+  await question.fill('How can I verify that the monitor recovered?\nKeep it short.');
+  await send.click();
   await visible(detail.getByText('Hermes request queued', { exact: true }));
   await refresh(() => { job = { ...job, state: 'failed' }; agentAvailable = false; });
   await visible(detail.getByText('Hermes analysis failed', { exact: true }));
@@ -254,7 +289,8 @@ try {
   assert.ok(await button('Ask Hermes', detail).isDisabled());
   assert.equal(handoffs.length, 2);
   assert.deepEqual(errors, []);
-  console.log('PASS: explicit key-only confirmation, queued/completed/failed status, plain-text reply, unavailable integration');
+  assert.equal(handoffs[1].message, 'How can I verify that the monitor recovered?\nKeep it short.');
+  console.log('PASS: editable suggestions, exact text after send, queued/completed/failed status, unavailable integration');
 
   await refresh(() => {
     selected = selected.filter(key => key !== checks[2].key);
@@ -291,6 +327,7 @@ try {
   await page.evaluate(() => { document.documentElement.dataset.theme = 'light'; });
   const stale = checks[2];
   await refresh(() => {
+    agentAvailable = true;
     selected = [stale.key, checks[4].key];
     stale.state = 'stale';
     stale.label = 'An unusually long monitor label that must wrap nicely in the sheet';
@@ -307,6 +344,18 @@ try {
   const footer = await button('Done', watch).boundingBox();
   assert.ok(footer.height >= 44 && footer.y + footer.height <= 515, 'footer must remain reachable on a short phone');
   await shot('attention-short-light');
+  await row.click();
+  await button('Ask Hermes', dialog(stale.label)).click();
+  await visible(confirm.getByText('Stale data', { exact: true }));
+  await button('How can I check if it’s still a problem?', confirm).click();
+  assert.match(await question.inputValue(), /not fresh/i);
+  assert.doesNotMatch(await question.inputValue(), /is down|is unreachable/i);
+  const sendBox = await send.boundingBox();
+  assert.ok(sendBox.height >= 44 && sendBox.y + sendBox.height <= 515);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
+  await shot('attention-composer-short-light');
+  await button('Cancel', confirm).click();
+  await button('Back to watchlist', dialog(stale.label)).click();
   console.log('PASS: narrow light layout, stale observation, long label and reachable footer');
 
   await refresh(() => {

@@ -6,6 +6,7 @@ import { discovery } from './discovery.mjs';
 
 const WATCHLIST = 'attention-watchlist.json';
 const MAX_CHECKS = 24;
+const MAX_HERMES_MESSAGE_BYTES = 600;
 const RUN_EXPIRY = 10 * 60_000;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const isUuid = value => typeof value === 'string' && UUID.test(value);
@@ -17,6 +18,12 @@ const backup = { key: 'backup', label: 'Backup jobs', source: sourceFor('backup'
 const validLabel = label => typeof label === 'string' && label.trim() && label.length <= 64 &&
   !/[\x00-\x1f\x7f]/.test(label) && label.isWellFormed();
 const validSelection = keys => Array.isArray(keys) && keys.length <= MAX_CHECKS && keys.every(isKey) && new Set(keys).size === keys.length;
+// Even safe-mode Hermes can expand built-in @ references before the model turn.
+const hermesDirective = /@(?:(?:file|folder|git|url):|(?:diff|staged)\b)/;
+const validMessage = message => typeof message === 'string' && message.isWellFormed() &&
+  Buffer.byteLength(message, 'utf8') <= MAX_HERMES_MESSAGE_BYTES && !!message.replace(/[\u200c\u200d]/g, '').trim() &&
+  !/(?:[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?![\u200c\u200d])\p{Cf})/u.test(message) &&
+  !message.trimStart().startsWith('/') && !hermesDirective.test(message);
 // Telemetry, worker state, and catalogue labels refresh independently of the editor's saved keys.
 const watchTag = keys => '"' + createHash('sha256').update(JSON.stringify(keys)).digest('hex') + '"';
 
@@ -145,27 +152,22 @@ function spool(directory, now) {
   const generation = ready ? heartbeat.generation : null;
   const event = readJson(join(dir, 'request.json'), 4096);
   if (event === undefined) return { dir, ready, generation };
-  if (event?.version !== 1 || !isUuid(event.id) || !isUuid(event.generation) || !isKey(event.key) ||
+  // v1 is read-only here so an existing result remains visible across upgrades.
+  if ((event?.version !== 1 && (event?.version !== 2 || !validMessage(event.message) || Object.keys(event).length !== 6)) ||
+      !isUuid(event.id) || !isUuid(event.generation) || !isKey(event.key) ||
       !epoch(event.queuedAt) || event.queuedAt > now + 30_000) return { dir, ready: false };
   const result = readJson(join(dir, 'result.json'), 32768);
   const job = { id: event.id, key: event.key, state: 'queued' };
   if (result?.version === 1 && result.id === job.id) {
     if (result.state === 'failed') job.state = 'failed';
     if (result.state === 'completed' && typeof result.answer === 'string' && result.answer.trim() &&
-        result.answer.length <= 4000 && result.answer.isWellFormed() && !/[\x00-\x08\x0b-\x1f\x7f]/.test(result.answer)) {
+        Array.from(result.answer).length <= 500 && result.answer.isWellFormed() && !/[\x00-\x1f\x7f]/.test(result.answer)) {
       job.state = 'completed';
       job.answer = result.answer;
     }
   }
   if (job.state === 'queued' && now - event.queuedAt >= RUN_EXPIRY) job.state = 'failed';
   return { dir, ready, generation, queuedAt: event.queuedAt, job };
-}
-
-function reportLabel(check) {
-  // Only short display names. Never forward a URI, configuration string or a long token.
-  const label = check.label.trim();
-  return /^[\p{L}\p{M}\p{N} ()_·–-]{1,64}$/u.test(label) && !/[A-Za-z0-9_-]{20}/.test(label)
-    ? label : check.key === 'backup' ? 'Backup jobs' : check.key.startsWith('monitor:') ? 'Selected monitor' : 'Selected volume';
 }
 
 export function registerAttention(api, directory, authenticate, getCards) {
@@ -204,15 +206,16 @@ export function registerAttention(api, directory, authenticate, getCards) {
     writeJson(directory, WATCHLIST, { version: 1, items });
     return view(request, reply, feed, items);
   });
-  api.post('/attention/hermes', { preHandler, bodyLimit: 256 }, async (request, reply) => {
+  api.post('/attention/hermes', { preHandler, bodyLimit: 4096 }, async (request, reply) => {
     const body = request.body;
-    if (!body || Object.keys(body).length !== 1 || !isKey(body.key))
+    if (!body || Array.isArray(body) || !isKey(body.key))
       return reply.code(400).send({ error: 'Select one check.' });
-    const feed = await discovery(directory);
+    if (Object.keys(body).length !== 2 || !validMessage(body.message))
+      return reply.code(400).send({ error: 'Enter 1–600 UTF-8 bytes of plain text without Hermes directives or unsafe controls.' });
+    const { key, message } = body;
     const items = selected(directory);
     if (!items) return reply.code(503).send({ error: 'Unable to read watchlist.' });
-    const check = collect(feed, items, getCards(request.lumoUser)).checks.find(x => x.key === body.key);
-    if (!check) return reply.code(404).send({ error: 'Check not in the watchlist.' });
+    if (!items.some(item => item.key === key)) return reply.code(404).send({ error: 'Check not in the watchlist.' });
     // No await from state read to atomic publish, so simultaneous requests on the
     // single Lumo instance cannot admit two jobs. Do not retry unconfirmed runs.
     const now = Date.now(), worker = spool(directory, now);
@@ -220,9 +223,8 @@ export function registerAttention(api, directory, authenticate, getCards) {
     if (worker.job?.state === 'queued') return reply.code(409).send({ error: 'A request is already in progress.' });
     if (worker.queuedAt && now - worker.queuedAt < 30_000)
       return reply.code(429).send({ error: 'Wait before sending another check.' });
-    const { key, source, state, summary, at } = check;
     const id = randomUUID();
-    writeJson(worker.dir, 'request.json', { version:1, id, generation:worker.generation, key, label:reportLabel(check), source, state, summary, at, queuedAt:now });
+    writeJson(worker.dir, 'request.json', { version:2, id, generation:worker.generation, key, message, queuedAt:now });
     return reply.code(202).send({ job: { id, key, state: 'queued' } });
   });
 }
