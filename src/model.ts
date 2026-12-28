@@ -68,9 +68,12 @@ export function matching(items: Entry[], query: string) {
     return terms.every((t) => text.includes(t));
   });
 }
+const capacityNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 export function capacity(bytes: number) {
-  return (
-    new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(bytes / (bytes >= 1e12 ? 1e12 : 1e9)) +
-    (bytes >= 1e12 ? ' TB' : ' GB')
-  );
+  if (bytes >= 1e12) return `${capacityNumber.format(bytes / 1e12)} TB`;
+  // Use smaller units only where GB would round positive space to zero.
+  if (bytes === 0 || bytes >= 0.05e9) return `${capacityNumber.format(bytes / 1e9)} GB`;
+  if (bytes >= 1e6) return `${capacityNumber.format(bytes / 1e6)} MB`;
+  if (bytes >= 1e3) return `${capacityNumber.format(bytes / 1e3)} KB`;
+  return bytes < 1 ? '<1 B' : `${capacityNumber.format(bytes)} B`;
 }

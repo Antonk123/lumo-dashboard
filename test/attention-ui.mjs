@@ -22,15 +22,21 @@ const bundle = await build({
       import '/src/style.css';
       import '/src/groups.css';
       const Attention = import.meta.glob('/src/Attention.tsx', { eager: true })['/src/Attention.tsx']?.Attention;
-      createRoot(document.querySelector('#root')).render(
-        <><div className="sky" /><main className="wrap">
+      function Fixture() {
+        const [active, setActive] = React.useState(true);
+        const [settingsRequest, setRequest] = React.useState(0);
+        const sequence = React.useRef(0);
+        window.activateAttention = setActive;
+        window.leaveSettings = () => setRequest(0);
+        return <><div className="sky" /><main className="wrap">
           <header><img className="logo" src="/fold-dark.svg" alt="Lumo" />
-            <div className="actions"><button className="widgetBtn">Widgets</button><button className="user"><span>AK</span></button></div>
+            <div className="actions"><button onClick={() => setRequest(++sequence.current)}>Edit from Settings</button><button className="user"><span>AK</span></button></div>
           </header>
-          {Attention && <Attention />}
+          {Attention && <Attention active={active} settingsRequest={settingsRequest} />}
           <div className="clock"><div>18:42</div><p>Sunday, 27 December</p></div>
-        </main></>
-      );
+        </main></>;
+      }
+      createRoot(document.querySelector('#root')).render(<Fixture />);
     ` : undefined,
   }],
 });
@@ -43,18 +49,21 @@ const shell = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="
 const mime = new Map([['css', 'text/css'], ['js', 'text/javascript'], ['svg', 'image/svg+xml'], ['woff2', 'font/woff2'], ['webp', 'image/webp']]);
 const date = new Date('2026-12-27T18:41:00Z').valueOf();
 const checks = [
-  { key: 'kuma:home', label: 'Home Assistant', source: 'Uptime Kuma', state: 'ok', summary: 'Monitor responding', at: date, url: null },
-  { key: 'storage:data2', label: 'DATA2', source: 'Storage collector', state: 'warning', summary: '7% free · 1.12 TB remaining', at: date, url: null },
-  { key: 'kuma:plex', label: 'Plex · Main', source: 'Uptime Kuma', state: 'down', summary: 'Monitor did not get a response', at: date, url: 'https://kuma.example.test/status' },
-  { key: 'pbs:nightly', label: 'Nightly backups', source: 'Proxmox Backup Server', state: 'warning', summary: '1 recent backup job failed', at: date - 60000, url: null },
-  { key: 'kuma:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', summary: 'No data yet', at: null, url: 'javascript:alert(1)' },
+  { key: 'monitor:home', label: 'Home Assistant', source: 'Uptime Kuma', state: 'ok', summary: 'Monitor responding', at: date, url: null },
+  { key: 'disk:data2', label: 'DATA2', source: 'Storage collector', state: 'warning', summary: '7% free · 1.12 TB remaining', at: date, url: null },
+  { key: 'monitor:plex', label: 'Plex · Main', source: 'Uptime Kuma', state: 'down', summary: 'Monitor did not get a response', at: date, url: 'https://kuma.example.test/status' },
+  { key: 'backup', label: 'Nightly backups', source: 'Proxmox Backup Server', state: 'warning', summary: '1 recent backup job failed', at: date - 60000, url: null },
+  { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', summary: 'No data yet', at: null, url: 'javascript:alert(1)' },
 ];
 let selected = checks.slice(0, 4).map(({ key }) => key);
 let agentAvailable = true;
 let job = null;
+const tag = () => `"${selected.join(',')}"`;
 const view = () => ({
   selected,
-  available: checks.map(({ key, label, source }) => ({ key, label, source })),
+  maxChecks: 24,
+  available: checks.filter(item => !item.retainOnly || selected.includes(item.key))
+    .map(({ key, label, source, retainOnly }) => ({ key, label, source, retainOnly })),
   checks: checks.filter(({ key }) => selected.includes(key)),
   agentAvailable,
   job,
@@ -76,18 +85,21 @@ try {
     if (pathname === '/api/attention' && route.request().method() === 'GET') {
       reads++;
       const snapshot = view();
+      const etag = tag();
       if (holdNextGet) {
         const hold = holdNextGet;
         holdNextGet = undefined;
         await hold;
       }
-      return route.fulfill({ json: snapshot });
+      return route.fulfill({ json: snapshot, headers: { etag } });
     }
     if (pathname === '/api/attention' && route.request().method() === 'PUT') {
       const payload = route.request().postDataJSON();
-      writes.push(payload);
+      const supplied = route.request().headers()['if-match'];
+      writes.push({ ...payload, tag: supplied });
+      if (supplied !== tag()) return route.fulfill({ status: 412, json: { error: 'The saved watchlist changed. Reload the saved selection before saving again.' } });
       selected = payload.selected;
-      return route.fulfill({ json: view() });
+      return route.fulfill({ json: view(), headers: { etag: tag() } });
     }
     if (pathname === '/api/attention/hermes' && route.request().method() === 'POST') {
       const payload = route.request().postDataJSON();
@@ -150,13 +162,8 @@ try {
   await lab.check();
   await shot('attention-editor');
   const reload = () => page.waitForRequest((request) => new URL(request.url()).pathname === '/api/attention' && request.method() === 'GET');
-  const poll = reload();
+  const editorTag = tag();
   const homeKey = checks[0].key;
-  selected = selected.filter((key) => key !== homeKey);
-  await page.clock.runFor(10000);
-  await poll;
-  assert.ok(await lab.isChecked());
-  assert.ok(await edit.getByRole('checkbox', { name: /Home Assistant/ }).isChecked(), 'refresh must not replace the draft');
   let release;
   holdNextGet = new Promise((resolve) => { release = resolve; });
   const stalePoll = reload();
@@ -164,7 +171,7 @@ try {
   await stalePoll;
   await button('Save watchlist', edit).click();
   await visible(watch.getByText('5 selected checks', { exact: true }));
-  assert.deepEqual(writes, [{ selected: [homeKey, checks[1].key, checks[2].key, checks[3].key, checks[4].key] }]);
+  assert.deepEqual(writes, [{ selected: [homeKey, checks[1].key, checks[2].key, checks[3].key, checks[4].key], tag: editorTag }]);
   const staleResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/attention' && response.request().method() === 'GET');
   release();
   await (await staleResponse).finished();
@@ -178,6 +185,32 @@ try {
   console.log('PASS: editor cancel/save, preserve draft during refresh, discard stale GET, reject unsafe source link');
 
   await button('Back to watchlist', noData).click();
+  await button('Edit watchlist', watch).click();
+  const startingTag = tag();
+  const home = edit.getByRole('checkbox', { name: /Home Assistant/ });
+  await lab.uncheck();
+  selected = selected.filter(key => key !== homeKey);
+  const poll = page.waitForResponse(response => response.url().endsWith('/api/attention') && response.request().method() === 'GET');
+  await page.clock.runFor(10000);
+  await (await poll).finished();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.ok(await home.isChecked(), 'polling must not replace the editor draft');
+  assert.equal(await lab.isChecked(), false);
+  await button('Save watchlist', edit).click();
+  await visible(edit.getByRole('alert').getByText(/saved watchlist changed/i));
+  assert.equal(writes.at(-1).tag, startingTag, 'a poll must not update the editor precondition');
+  assert.ok(await home.isChecked());
+  assert.equal(await lab.isChecked(), false);
+  assert.ok(await button('Save watchlist', edit).isDisabled());
+  await button('Reload saved selection', edit).click();
+  await visible(edit.getByRole('checkbox', { name: /Jellyfin · Lab/, checked: true }));
+  assert.equal(await home.isChecked(), false);
+  assert.ok(await lab.isChecked());
+  await home.check();
+  await button('Save watchlist', edit).click();
+  await visible(watch.getByText('5 selected checks', { exact: true }));
+  console.log('PASS: stale editor cannot overwrite another save; draft survives until explicit reload');
+
   await button('Inspect Plex · Main', watch).click();
   await button('Ask Hermes', detail).click();
   const confirm = dialog('Ask Hermes');
@@ -193,7 +226,11 @@ try {
   await visible(detail.getByText('Hermes request queued', { exact: true }));
   assert.deepEqual(handoffs, [{ key: checks[2].key }]);
   await visible(detail.getByText(/Not yet confirmed by Hermes/));
+  await visible(detail.getByText(/The analysis will appear here.*Watchlist → View Hermes request/));
   assert.ok(await button('Ask Hermes', detail).isDisabled());
+  await button('Back to watchlist', detail).click();
+  await button('View Hermes request', watch).click();
+  await visible(detail.getByText('Hermes request queued', { exact: true }));
 
   const refresh = async (change) => {
     change();
@@ -218,6 +255,18 @@ try {
   assert.equal(handoffs.length, 2);
   assert.deepEqual(errors, []);
   console.log('PASS: explicit key-only confirmation, queued/completed/failed status, plain-text reply, unavailable integration');
+
+  await refresh(() => {
+    selected = selected.filter(key => key !== checks[2].key);
+    job = { ...job, state: 'completed', answer };
+  });
+  await button('View Hermes request', watch).click();
+  const result = dialog('Hermes request');
+  await visible(result.getByText(answer, { exact: true }));
+  await button('Back to watchlist', result).click();
+  await visible(watch.getByText('4 selected checks', { exact: true }));
+  selected = [...selected, checks[2].key];
+  console.log('PASS: Watchlist reopens an analysis even if the monitored check is deselected');
 
   await page.addInitScript(() => {
     window.fixtureHidden = true;
@@ -259,6 +308,99 @@ try {
   assert.ok(footer.height >= 44 && footer.y + footer.height <= 515, 'footer must remain reachable on a short phone');
   await shot('attention-short-light');
   console.log('PASS: narrow light layout, stale observation, long label and reachable footer');
+
+  await refresh(() => {
+    checks.push(...Array.from({ length: 22 }, (_, i) => ({
+      ...checks[0], key: `monitor:extra${i + 1}`, label: `Extra check ${i + 1}`,
+    })));
+    selected = checks.slice(0, 23).map(({ key }) => key);
+  });
+  await visible(watch.getByText('23 selected checks', { exact: true }));
+  await button('Edit watchlist', watch).click();
+  const counter = edit.getByRole('status').filter({ hasText: '23 / 24 selected' });
+  await visible(counter);
+  const extra = (number) => edit.getByRole('checkbox', { name: new RegExp(`^Extra check ${number} Uptime Kuma$`) });
+  await extra(19).check();
+  const limit = edit.getByText('Limit reached. Deselect a check to add another.', { exact: true });
+  await visible(limit);
+  const limitBox = await limit.boundingBox();
+  const saveButton = button('Save watchlist', edit);
+  const saveBox = await saveButton.boundingBox();
+  assert.ok(limitBox.y >= 0 && limitBox.y + limitBox.height <= saveBox.y, 'limit notice stays visible next to Save after scrolling');
+  assert.ok(saveBox.y + saveBox.height <= 515);
+  assert.ok(await extra(20).isDisabled());
+  assert.ok(await extra(19).isEnabled());
+  assert.ok(await saveButton.isEnabled());
+  await extra(19).uncheck();
+  await extra(20).check();
+  await saveButton.click();
+  await visible(watch.getByText('24 selected checks', { exact: true }));
+  assert.equal(writes.at(-1).selected.length, 24);
+  assert.ok(writes.at(-1).selected.includes('monitor:extra20'));
+  console.log('PASS: maximum 24 checks, visible counter and limit, selected rows remain removable');
+
+  await refresh(() => {
+    checks.push({ ...checks[0], key: 'monitor:u8', label: 'Portainer' }, {
+      ...checks[0], key: 'monitor:u7', label: '2 - Portainer', retainOnly: true,
+      state: 'unknown', summary: 'Kuma group is not an individual check', at: null,
+    });
+    selected = ['monitor:u7'];
+  });
+  await visible(button('Inspect 2 - Portainer', watch));
+  await button('Edit watchlist', watch).click();
+  const group = edit.getByRole('checkbox', { name: /2 - Portainer/ });
+  const child = edit.getByRole('checkbox', { name: /^Portainer Uptime Kuma$/ });
+  await visible(edit.getByText('Kuma group · keep or remove', { exact: true }));
+  assert.ok(await group.isChecked());
+  await child.check();
+  await group.uncheck();
+  await saveButton.click();
+  await visible(button('Inspect Portainer', watch));
+  assert.deepEqual(writes.at(-1).selected, ['monitor:u8']);
+  await button('Edit watchlist', watch).click();
+  await visible(child);
+  assert.equal(await group.count(), 0);
+  console.log('PASS: stored Kuma group is removable without affecting its real child check');
+
+  holdNextGet = new Promise(resolve => { release = resolve; });
+  const firstGet = reload();
+  await page.reload();
+  await firstGet;
+  const settings = button('Edit from Settings');
+  await settings.click();
+  assert.equal(await edit.count(), 0, 'Settings waits for the watchlist to load');
+  release();
+  await visible(edit);
+  assert.ok(await child.isChecked());
+  await page.keyboard.press('Escape');
+  await edit.waitFor({ state: 'hidden' });
+  assert.ok(await settings.evaluate(element => element === document.activeElement));
+
+  await page.evaluate(() => window.activateAttention(false));
+  await strip.waitFor({ state: 'hidden' });
+  const reactivated = page.waitForResponse(response => response.url().endsWith('/api/attention'));
+  await page.evaluate(() => window.activateAttention(true));
+  await (await reactivated).finished();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await edit.count(), 0, 'a consumed Settings request must not reopen on reactivation');
+  await settings.click();
+  await visible(edit);
+  await page.evaluate(() => window.leaveSettings());
+  await edit.waitFor({ state: 'hidden' });
+
+  await page.evaluate(() => window.activateAttention(false));
+  await strip.waitFor({ state: 'hidden' });
+  holdNextGet = new Promise(resolve => { release = resolve; });
+  await settings.click();
+  const pending = reload();
+  await page.evaluate(() => window.activateAttention(true));
+  await pending;
+  await page.evaluate(() => window.leaveSettings());
+  release();
+  await visible(strip.getByText('All selected checks OK', { exact: true }));
+  assert.equal(await edit.count(), 0, 'a canceled Settings request must not open when the pending load finishes');
+  assert.deepEqual(errors, []);
+  console.log('PASS: Settings resumes after load, restores focus, and consumes or cancels requests once');
 } finally {
   await browser.close();
 }

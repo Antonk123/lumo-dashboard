@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync,
   renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,6 +17,8 @@ const backup = { key: 'backup', label: 'Backup jobs', source: sourceFor('backup'
 const validLabel = label => typeof label === 'string' && label.trim() && label.length <= 64 &&
   !/[\x00-\x1f\x7f]/.test(label) && label.isWellFormed();
 const validSelection = keys => Array.isArray(keys) && keys.length <= MAX_CHECKS && keys.every(isKey) && new Set(keys).size === keys.length;
+// Telemetry, worker state, and catalogue labels refresh independently of the editor's saved keys.
+const watchTag = keys => '"' + createHash('sha256').update(JSON.stringify(keys)).digest('hex') + '"';
 
 // A small bounded file read: an absent file and malformed existing data are distinct.
 function readJson(path, limit = 16384) {
@@ -98,6 +100,7 @@ function check(item, actual, feed, cards) {
   if (feed.state === 'stale') return withStatus('stale', 'No fresh discovery snapshot');
   if (!actual) return withStatus('unknown', 'No reading in the current snapshot', null);
   if (actual.monitor) {
+    if (actual.monitor.group) return withStatus('unknown', 'Kuma group is not an individual check', null);
     if (actual.monitor.state === 'down') return withStatus('down', 'Monitor reports down');
     if (actual.monitor.state === 'up') return withStatus('ok', 'Monitor reports up');
     return withStatus('unknown', 'Monitor state is unconfirmed');
@@ -116,11 +119,13 @@ function check(item, actual, feed, cards) {
 
 function collect(feed, items, cards) {
   const current = sources(feed);
-  const known = new Map(current);
-  for (const item of items) if (!known.has(item.key)) known.set(item.key, item);
+  const known = new Map([...current].filter(([, item]) => !item.monitor?.group));
+  for (const item of items) if (!known.has(item.key)) known.set(item.key, current.get(item.key) ?? item);
   return {
     selected: items.map(x => x.key),
-    available: [...known.values()].map(metadata),
+    available: [...known.values()].map(item => ({
+      ...metadata(item), ...(item.monitor?.group ? { retainOnly: true } : {}),
+    })),
     checks: items.map(item => check(item, current.get(item.key), feed, cards)).sort((a,b) => rank[a.state]-rank[b.state]),
   };
 }
@@ -167,28 +172,37 @@ export function registerAttention(api, directory, authenticate, getCards) {
   const preHandler = [authenticate, async (request, reply) => {
     if (request.lumoUser?.role !== 'admin') return reply.code(403).send({ error: 'Admin required.' });
   }];
-  const view = (request, feed, items) => {
+  const view = (request, reply, feed, items) => {
     const worker = spool(directory, Date.now());
-    return { ...collect(feed, items, getCards(request.lumoUser)), agentAvailable: worker.ready === true, job: worker.job ?? null };
+    const snapshot = collect(feed, items, getCards(request.lumoUser));
+    reply.header('ETag', watchTag(snapshot.selected));
+    return { ...snapshot, maxChecks: MAX_CHECKS, agentAvailable: worker.ready === true, job: worker.job ?? null };
   };
   api.get('/attention', { preHandler }, async (request, reply) => {
     const feed = await discovery(directory);
     const items = selected(directory);
     if (!items) return reply.code(503).send({ error: 'Unable to read watchlist.' });
-    return view(request, feed, items);
+    return view(request, reply, feed, items);
   });
   api.put('/attention', { preHandler, bodyLimit: 3072 }, async (request, reply) => {
+    if (Array.isArray(request.body?.selected) && request.body.selected.length > MAX_CHECKS)
+      return reply.code(400).send({ error: `Select up to ${MAX_CHECKS} checks. Deselect a check to add another.` });
     if (!request.body || Object.keys(request.body).length !== 1 || !validSelection(request.body.selected))
       return reply.code(400).send({ error: 'Invalid watchlist.' });
+    const match = request.headers['if-match'];
+    if (match === undefined) return reply.code(428).send({ error: 'Reload Lumo before saving the watchlist.' });
     const feed = await discovery(directory);
+    // Compare and publish synchronously on the single Lumo instance.
     const prior = selected(directory);
     if (!prior) return reply.code(503).send({ error: 'Unable to read watchlist.' });
+    if (match !== watchTag(prior.map(item => item.key)))
+      return reply.code(412).send({ error: 'The saved watchlist changed. Reload the saved selection before saving again.' });
     const known = new Map(collect(feed, prior, []).available.map(x => [x.key, x.label]));
     if (!request.body.selected.every(id => known.has(id)))
       return reply.code(400).send({ error: 'Select checks from the current catalogue.' });
     const items = request.body.selected.map(key => ({ key, label: known.get(key) }));
     writeJson(directory, WATCHLIST, { version: 1, items });
-    return view(request, feed, items);
+    return view(request, reply, feed, items);
   });
   api.post('/attention/hermes', { preHandler, bodyLimit: 256 }, async (request, reply) => {
     const body = request.body;

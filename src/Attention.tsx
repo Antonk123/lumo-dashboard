@@ -1,16 +1,26 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Activity, ArrowUpRight, ChevronLeft, ChevronRight, Database, HardDrive, Settings2, X } from 'lucide-react';
-import { api, message, safeUrl } from './model';
+import { api, ApiError, message, safeUrl } from './model';
 import './attention.css';
 
 type CheckState = 'down' | 'warning' | 'stale' | 'unknown' | 'ok';
-type CheckOption = { key: string; label: string; source: string };
+type CheckOption = { key: string; label: string; source: string; retainOnly?: boolean };
 type Check = CheckOption & { state: CheckState; summary: string; at: number | null; url: string | null };
 type Job = { id: string; key: string; state: 'queued' | 'completed' | 'failed'; answer?: string };
-type View = { selected: string[]; available: CheckOption[]; checks: Check[]; agentAvailable: boolean; job: Job | null };
-type Panel = { kind: 'list' } | { kind: 'detail' | 'confirm'; key: string } | { kind: 'edit' };
-type Sync = { read: symbol | null; writing: boolean };
+type View = { selected: string[]; available: CheckOption[]; maxChecks?: number; checks: Check[]; agentAvailable: boolean; job: Job | null };
+type Snapshot = View & { tag: string };
+type Draft = Pick<Snapshot, 'selected' | 'available' | 'tag'> & { maxChecks: number };
+type Panel = { kind: 'list' | 'edit' | 'result' } | { kind: 'detail' | 'confirm'; key: string };
+type Sync = { read: symbol | null; writing: boolean; loaded: boolean; refresh: () => Promise<void> };
 const refreshInterval = 10_000;
+
+async function watchlist(tag = '', selected?: string[]): Promise<Snapshot> {
+  // Each response owns its tag; an abandoned poll must not update the editor precondition.
+  const version = { current: tag };
+  const view = await api<View>('attention', selected === undefined ? 'GET' : 'PUT',
+    selected === undefined ? undefined : { selected }, version);
+  return { ...view, tag: version.current };
+}
 
 const states = {
   down: { label: 'Down', rank: 0 },
@@ -97,7 +107,9 @@ function CheckRow({ check, inspect }: { check: Check; inspect: () => void }) {
 
 function HermesResult({ job, name, inspect }: { job: Job; name?: string; inspect?: () => void }) {
   const [title, note] = {
-    queued: ['Hermes request queued', 'Queued in Lumo. Not yet confirmed by Hermes.'],
+    queued: ['Hermes request queued', inspect
+      ? 'Queued in Lumo. Open this request to read the analysis when it is ready.'
+      : 'Queued in Lumo. Not yet confirmed by Hermes. The analysis will appear here. Reopen it from Watchlist → View Hermes request.'],
     completed: ['Hermes analysis completed', ''],
     failed: ['Hermes analysis failed', 'No analysis was returned. You can try again when Hermes is available.'],
   }[job.state];
@@ -154,14 +166,18 @@ function AttentionSheet({ title, screen, close, back, backLabel = 'Back to watch
   );
 }
 
-export function Attention({ active = true }: { active?: boolean }) {
-  const [view, setView] = useState<View | null>(null);
+export function Attention({ active = true, settingsRequest = 0, onInitialLoadError }: {
+  active?: boolean; settingsRequest?: number; onInitialLoadError?: (error: string) => void;
+}) {
+  const [view, setView] = useState<Snapshot | null>(null);
   const [error, setError] = useState('');
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [draft, setDraft] = useState<string[]>([]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState('');
-  const opener = useRef<HTMLButtonElement | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const settings = useRef({ seen: 0, pending: false, opened: false, active, opener: null as HTMLElement | null });
   const sync = useRef<Sync | null>(null);
   const description = useId();
   const count = useId();
@@ -174,25 +190,36 @@ export function Attention({ active = true }: { active?: boolean }) {
       setWriteError('');
       return;
     }
-    const scope: Sync = { read: null, writing: false };
+    const scope: Sync = { read: null, writing: false, loaded: false, refresh };
     sync.current = scope;
-    const refresh = async () => {
+    onInitialLoadError?.('');
+    async function refresh() {
       if (scope.read || scope.writing) return;
       const read = Symbol();
       scope.read = read;
       const current = () => sync.current === scope && scope.read === read;
       try {
-        const next = await api<View>('attention');
+        const next = await watchlist();
         if (current()) {
+          if (!scope.loaded) onInitialLoadError?.('');
+          scope.loaded = true;
           setView(next);
           setError('');
         }
       } catch (failure) {
-        if (current()) setError(message(failure));
+        if (current()) {
+          const reason = message(failure);
+          setError(reason);
+          if (!scope.loaded) {
+            // A background recovery should not reopen an edit that already failed.
+            settings.current.pending = false;
+            onInitialLoadError?.(reason);
+          }
+        }
       } finally {
         if (current()) scope.read = null;
       }
-    };
+    }
     const whileVisible = () => { if (!document.hidden) void refresh(); };
     void refresh();
     const timer = window.setInterval(whileVisible, refreshInterval);
@@ -202,9 +229,47 @@ export function Attention({ active = true }: { active?: boolean }) {
       document.removeEventListener('visibilitychange', whileVisible);
       sync.current = null;
     };
-  }, [active]);
+  }, [active, onInitialLoadError]);
 
-  async function write<T>(request: () => Promise<T>, apply: (result: T) => void) {
+  const resetDraft = useCallback(({ selected, available, tag, maxChecks = 24 }: Snapshot) => {
+    setDraft({ selected, available, tag, maxChecks });
+    setConflict(false);
+    setWriteError('');
+  }, []);
+
+  useEffect(() => {
+    const request = settings.current;
+    // Zero cancels the entry point when leaving the Watchlist section. Each positive token runs once.
+    if (!settingsRequest || (!active && request.active)) request.pending = false;
+    if (request.opened && (!settingsRequest || !active)) {
+      request.opened = false;
+      setPanel(null);
+    }
+    request.active = active;
+    const isNew = settingsRequest > request.seen;
+    if (isNew) {
+      request.seen = settingsRequest;
+      request.pending = true;
+      request.opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+    if (!request.pending || !active) return;
+    if (panel || busy) {
+      request.pending = false;
+      return;
+    }
+    const scope = sync.current;
+    if (!scope?.loaded || !view) {
+      if (isNew) void scope?.refresh();
+      return;
+    }
+    request.pending = false;
+    opener.current = request.opener;
+    request.opened = true;
+    resetDraft(view);
+    setPanel({ kind: 'edit' });
+  }, [active, busy, panel, resetDraft, settingsRequest, view]);
+
+  async function write<T>(request: () => Promise<T>, apply: (result: T) => void, onFailure?: (error: unknown) => void) {
     const scope = sync.current;
     if (!scope || scope.writing) return;
     scope.writing = true;
@@ -216,7 +281,10 @@ export function Attention({ active = true }: { active?: boolean }) {
       const result = await request();
       if (sync.current === scope) apply(result);
     } catch (failure) {
-      if (sync.current === scope) setWriteError(message(failure));
+      if (sync.current === scope) {
+        setWriteError(message(failure));
+        onFailure?.(failure);
+      }
     } finally {
       if (sync.current === scope) {
         scope.writing = false;
@@ -233,6 +301,7 @@ export function Attention({ active = true }: { active?: boolean }) {
   const url = check?.url ? safeUrl(check.url) : null;
   const job = view?.job;
   const latestCheck = job && rows.find(({ key }) => key === job.key);
+  const jobName = latestCheck?.label ?? view?.available.find(({ key }) => key === job?.key)?.label;
   const agentReason = error ? 'Cannot refresh the watchlist. Wait for a current reading before asking Hermes.'
     : !view?.agentAvailable ? 'Hermes integration is unavailable. The fixed agent is not connected.'
     : job?.state === 'queued' ? 'A Hermes request is already queued.' : '';
@@ -240,14 +309,25 @@ export function Attention({ active = true }: { active?: boolean }) {
   const inspect = (key: string) => { setWriteError(''); setPanel({ kind: 'detail', key }); };
   const openEditor = () => {
     if (!view) return;
-    setDraft([...view.selected]);
-    setWriteError('');
+    resetDraft(view);
     setPanel({ kind: 'edit' });
   };
-  const save = () => void write(() => api<View>('attention', 'PUT', { selected: draft }), (saved) => {
+  const applySnapshot = (saved: Snapshot) => {
     setView(saved);
     setError('');
-    openList();
+  };
+  const save = () => {
+    if (!draft?.tag || conflict) return;
+    void write(() => watchlist(draft.tag, draft.selected), (saved) => {
+      applySnapshot(saved);
+      setPanel((current) => current?.kind === 'edit' ? { kind: 'list' } : current);
+    }, (failure) => {
+      if (failure instanceof ApiError && failure.status === 412) setConflict(true);
+    });
+  };
+  const reloadSelection = () => void write(() => watchlist(), (latest) => {
+    applySnapshot(latest);
+    resetDraft(latest);
   });
   const ask = () => {
     if (!check || panel?.kind !== 'confirm' || agentReason) return;
@@ -257,8 +337,10 @@ export function Attention({ active = true }: { active?: boolean }) {
       inspect(key);
     });
   };
-  const editing = panel?.kind === 'edit' && !!view;
+  const editing = panel?.kind === 'edit' && !!draft;
+  const atLimit = !!draft && draft.selected.length >= draft.maxChecks;
   const confirming = panel?.kind === 'confirm' && !!check;
+  const viewingResult = panel?.kind === 'result' && !!job;
   const backToCheck = check ? () => inspect(check.key) : undefined;
   return (
     <>
@@ -277,35 +359,40 @@ export function Attention({ active = true }: { active?: boolean }) {
       </section>
       {panel && (
         <AttentionSheet
-          title={editing ? 'Edit watchlist' : confirming ? 'Ask Hermes' : check?.label ?? 'Watchlist'}
-          screen={editing ? 'edit' : check ? `${panel.kind}:${check.key}` : 'list'} busy={busy}
-          close={() => { setPanel(null); opener.current?.focus(); }}
-          back={confirming ? backToCheck : check ? openList : undefined}
+          title={editing ? 'Edit watchlist' : confirming ? 'Ask Hermes' : viewingResult ? 'Hermes request' : check?.label ?? 'Watchlist'}
+          screen={editing ? 'edit' : viewingResult ? 'result' : check ? `${panel.kind}:${check.key}` : 'list'} busy={busy}
+          close={() => { settings.current.opened = false; setPanel(null); opener.current?.focus(); }}
+          back={confirming ? backToCheck : check || viewingResult ? openList : undefined}
           backLabel={confirming ? 'Back to check details' : undefined}
-          body={editing && view ? (
+          body={editing && draft ? (
             <>
               <p>Only selected checks can appear in Needs attention. This does not change monitors, widget settings or notifications.</p>
-              {view.available.length ? (
+              {draft.available.length ? (
                 <ul className="attention-rows">
-                  {view.available.map(({ key, label, source }) => (
+                  {draft.available.map(({ key, label, source, retainOnly }) => (
                     <li key={key}>
                       <label className="attention-row attention-option">
                         <CheckIcon source={source} />
-                        <span className="attention-row-info"><strong>{label}</strong><small>{source}</small></span>
-                        <input type="checkbox" checked={draft.includes(key)} disabled={busy}
-                          onChange={({ currentTarget: { checked } }) => setDraft((current) => checked ? [...current, key] : current.filter((value) => value !== key))} />
+                        <span className="attention-row-info"><strong>{label}</strong><small>{retainOnly ? 'Kuma group · keep or remove' : source}</small></span>
+                        <input type="checkbox" checked={draft.selected.includes(key)} disabled={busy || (atLimit && !draft.selected.includes(key))}
+                          onChange={({ currentTarget: { checked } }) => setDraft((current) => current && ({
+                            ...current,
+                            selected: checked
+                              ? current.selected.length < current.maxChecks ? [...current.selected, key] : current.selected
+                              : current.selected.filter((value) => value !== key),
+                          }))} />
                       </label>
                     </li>
                   ))}
                 </ul>
               ) : <p>No checks are available to add.</p>}
-              {writeError && <p className="attention-error" role="alert">{writeError}</p>}
             </>
           ) : confirming && check ? (
             <>
               <p>Request a read-only analysis of <strong>{check.label}</strong> from the fixed Hermes agent.</p>
               <p>Lumo queues the check’s identifier, display label, source, status, summary and observed time. The agent receives only the source, status, observed time and relevant storage percentages or backup counts.</p>
               <p>No URLs or free text are sent to the agent. This request does not contact or change the monitored service.</p>
+              <p>Read the analysis here when it is ready, or reopen it from Watchlist → View Hermes request.</p>
               {agentReason && <p id={agentHint} className="attention-error" role="status">{agentReason}</p>}
               {writeError && <p className="attention-error" role="alert">{writeError}</p>}
             </>
@@ -324,26 +411,33 @@ export function Attention({ active = true }: { active?: boolean }) {
               {job?.key === check.key && <HermesResult job={job} />}
               {agentReason && <p id={agentHint} className="attention-agent-hint">{agentReason}</p>}
             </>
-          ) : (
+          ) : viewingResult && job ? <HermesResult job={job} name={jobName} /> : (
             <>
               <div className="attention-intro">
                 <Mark state={head.state} />
                 <div><h3>{head.title}</h3><p>{view ? countLabel(view.selected.length, 'selected check') : head.summary}</p></div>
               </div>
               {view && error && <p className="attention-error" role="status">{head.summary}. {error}</p>}
+              {job && <HermesResult job={job} name={jobName}
+                inspect={() => latestCheck ? inspect(latestCheck.key) : setPanel({ kind: 'result' })} />}
               {rows.length ? (
                 <ul className="attention-rows">
                   {rows.map((row) => <CheckRow key={row.key} check={row} inspect={() => inspect(row.key)} />)}
                 </ul>
               ) : view && <p>{view.selected.length ? 'No readings are available yet.' : 'Your dashboard stays quiet until you choose a check.'}</p>}
-              {job && <HermesResult job={job} name={latestCheck?.label ?? view?.available.find(({ key }) => key === job.key)?.label}
-                inspect={latestCheck ? () => inspect(latestCheck.key) : undefined} />}
             </>
           )}
           footer={(dismiss) => editing ? (
             <>
+              <p className="attention-editor-status" role="status">
+                {draft.selected.length} / {draft.maxChecks} selected.{atLimit && <> <span>Limit reached. Deselect a check to add another.</span></>}
+              </p>
+              {(writeError || !draft.tag) && <p className="attention-editor-status attention-error" role="alert">
+                {writeError || 'Reload the saved selection before saving.'}{conflict && ' Reloading discards this draft.'}
+              </p>}
               <button type="button" onClick={openList} disabled={busy}>Cancel</button>
-              <button type="button" className="primary attention-primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save watchlist'}</button>
+              {(conflict || !draft.tag) && <button type="button" onClick={reloadSelection} disabled={busy}>Reload saved selection</button>}
+              <button type="button" className="primary attention-primary" onClick={save} disabled={busy || conflict || !draft?.tag}>{busy ? 'Working…' : 'Save watchlist'}</button>
             </>
           ) : confirming ? (
             <>
@@ -355,7 +449,7 @@ export function Attention({ active = true }: { active?: boolean }) {
             <>
               {check ? <button type="button" disabled={!!agentReason} aria-describedby={agentReason ? agentHint : undefined}
                 onClick={() => setPanel({ kind: 'confirm', key: check.key })}>Ask Hermes</button>
-                : <button type="button" disabled={!view} onClick={openEditor}><Settings2 aria-hidden="true" />Edit watchlist</button>}
+                : !viewingResult && <button type="button" disabled={!view} onClick={openEditor}><Settings2 aria-hidden="true" />Edit watchlist</button>}
               <button type="button" className="primary attention-primary" onClick={dismiss}>Done</button>
             </>
           )}

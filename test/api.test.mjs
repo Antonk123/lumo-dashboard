@@ -73,6 +73,112 @@ async function watchFeed(f, data = {}) {
     stats: { backupOk: 7, backupFailed: 1, backupAt: Date.now() - 1000 }, ...data,
   }));
 }
+const watchSave = async (f, cookie, selected) => {
+  const { headers } = await f.get('attention', cookie);
+  return f.send('attention', { selected }, { cookie, 'if-match': headers.etag ?? '"missing-watchlist-tag"' });
+};
+
+test('attention requires the editor version and guards selection changes, not live metadata', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const other = cookieOf(await f.send('login', f.admin));
+  await watchFeed(f);
+  const read = () => f.get('attention', cookie);
+  const initial = await read();
+  const tag = initial.headers.etag;
+  assert.match(tag, /^"[^"\s]+"$/);
+  assert.equal((await f.get('attention', other)).headers.etag, tag);
+  denied(await f.send('attention', { selected: ['backup'] }, { cookie }), 428);
+  denied(await f.send('attention', { selected: ['backup'] }, { cookie, 'if-match': '*' }), 412);
+  assert.deepEqual((await read()).json().selected, []);
+
+  const worker = join(f.dir, 'attention-hermes'), generation = randomUUID();
+  await mkdir(worker, { mode: 0o700 });
+  await writeFile(join(worker, 'heartbeat.json'), JSON.stringify({ version: 1, generation, at: Date.now() }), { mode: 0o600 });
+  await writeFile(join(worker, 'request.json'), JSON.stringify({ version: 1, generation, id: randomUUID(), key: 'backup', queuedAt: Date.now() }), { mode: 0o600 });
+  await watchFeed(f, { monitors: [{ ...watchMonitor, name: 'Renamed check', state: 'up' }] });
+  const refreshed = await read();
+  assert.equal(refreshed.json().agentAvailable, true);
+  assert.equal(refreshed.json().job.state, 'queued');
+  assert.equal(refreshed.headers.etag, tag);
+
+  const results = await Promise.all([
+    f.send('attention', { selected: ['monitor:m1'] }, { cookie, 'if-match': tag }),
+    f.send('attention', { selected: ['backup'] }, { cookie: other, 'if-match': tag }),
+  ]);
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 412]);
+  const winner = results.find(r => r.statusCode === 200);
+  assert.notEqual(winner.headers.etag, tag);
+  assert.deepEqual((await read()).json().selected, winner.json().selected);
+
+  const storedPath = join(f.dir, 'attention-watchlist.json');
+  const stored = JSON.parse(await readFile(storedPath, 'utf8'));
+  assert.deepEqual(Object.keys(stored), ['version', 'items']);
+  assert.equal(stored.version, 1);
+  assert.deepEqual(stored.items.map(({ key }) => key), winner.json().selected);
+  assert.equal((await stat(storedPath)).mode & 0o777, 0o600);
+  await watchFeed(f, { monitors: [{ ...watchMonitor, state: 'up' }], stats: { backupOk: 7, backupFailed: 0 } });
+  const healthy = await read();
+  assert.equal(healthy.json().checks[0].state, 'ok');
+  assert.equal(healthy.headers.etag, winner.headers.etag);
+  await f.restart();
+  assert.equal((await read()).headers.etag, winner.headers.etag);
+});
+
+test('attention accepts zero through 24 checks and gives a helpful error at 25', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const monitors = Array.from({ length: 25 }, (_, i) => ({ ...watchMonitor, id: `m${i}`, name: `Check ${i}` }));
+  await watchFeed(f, { monitors });
+  assert.equal((await f.get('attention', cookie)).json().maxChecks, 24);
+  const ids = monitors.map(({ id }) => `monitor:${id}`);
+  assert.equal((await watchSave(f, cookie, ids.slice(0, 24))).statusCode, 200);
+  const over = await watchSave(f, cookie, ids);
+  denied(over, 400);
+  assert.match(over.json().error, /up to 24 checks/);
+  assert.deepEqual((await f.get('attention', cookie)).json().selected, ids.slice(0, 24));
+  assert.equal((await watchSave(f, cookie, [])).statusCode, 200);
+});
+
+test('attention offers real Kuma checks, retaining previously selected groups only until removed', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const group = { ...watchMonitor, id: 'u7', name: '2 - Portainer', group: true };
+  const child = { ...watchMonitor, id: 'u8', name: 'Portainer', group: false };
+  const legacy = { ...watchMonitor, id: 'u9', name: 'Group 9' };
+  const unsafe = { ...watchMonitor, id: 'u10', name: 'Another check', group: 'true' };
+  const invalid = [unsafe, { ...unsafe, id: 'u11', group: null }, { ...unsafe, id: 'u12', group: 0 }];
+  await watchFeed(f, { monitors: [group, child, legacy, ...invalid], disks: [], stats: {} });
+  const read = () => f.get('attention', cookie);
+  const save = selected => watchSave(f, cookie, selected);
+  const catalogue = (await read()).json().available;
+  assert.deepEqual(catalogue.map(x => x.key), ['monitor:u8', 'monitor:u9']);
+  const { monitors } = (await f.get('discovery', cookie)).json();
+  assert.deepEqual(monitors, [group, child, legacy]);
+  denied(await save(['monitor:u7']), 400);
+  denied(await save(['monitor:u10']), 400);
+
+  await writeFile(join(f.dir, 'attention-watchlist.json'), JSON.stringify({
+    version: 1, items: [{ key: 'monitor:u7', label: group.name }],
+  }), { mode: 0o600 });
+  const existing = (await read()).json();
+  assert.deepEqual(existing.selected, ['monitor:u7']);
+  assert.equal(existing.available.find(x => x.key === 'monitor:u7').retainOnly, true);
+  assert.equal(existing.checks[0].key, 'monitor:u7');
+  assert.equal(existing.checks[0].state, 'unknown', 'a retained group must not report an individual outage');
+  assert.equal((await save(['monitor:u7', 'monitor:u8'])).statusCode, 200);
+  assert.equal((await save(['monitor:u8'])).statusCode, 200);
+  denied(await save(['monitor:u7', 'monitor:u8']), 400);
+});
+
+test('attention reports unknown for a saved Kuma check whose group flag becomes malformed', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  await watchFeed(f, { monitors: [{ ...watchMonitor, group: false }] });
+  const saved = await watchSave(f, cookie, ['monitor:m1']);
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.json().checks[0].state, 'down');
+  await watchFeed(f, { monitors: [{ ...watchMonitor, group: 'true', name: 'Malformed replacement' }] });
+  const missing = (await f.get('attention', cookie)).json();
+  assert.deepEqual(missing.selected, ['monitor:m1']);
+  assert.deepEqual(missing.checks.map(({ label, state, at }) => [label, state, at]), [['Media main', 'unknown', null]]);
+});
 
 test('attention is private and opt-in; its watchlist survives restart independently of the dashboard', async (t) => {
   const f = await fixture(t), owner = cookieOf(await f.setup());
@@ -89,11 +195,11 @@ test('attention is private and opt-in; its watchlist survives restart independen
   assert.equal(initial.json().agentAvailable, false);
   const dashboard = (await f.get('dashboard?layout=3', owner)).body;
   const selected = ['backup', 'disk:v1', 'monitor:m1'];
-  const save = await f.send('attention', { selected }, { cookie: owner });
+  const save = await watchSave(f, owner, selected);
   assert.equal(save.statusCode, 200);
   assert.deepEqual(save.json().checks.map(c => [c.key, c.state]), [['monitor:m1', 'down'], ['backup', 'warning'], ['disk:v1', 'warning']]);
   denied(await f.send('attention', { selected: [...selected, 'monitor:m1'] }, { cookie: owner }), 400);
-  denied(await f.send('attention', { selected: ['monitor:unlisted'] }, { cookie: owner }), 400);
+  denied(await watchSave(f, owner, ['monitor:unlisted']), 400);
   await f.restart();
   assert.deepEqual((await f.get('attention', owner)).json().selected, selected);
   assert.equal((await f.get('dashboard?layout=3', owner)).body, dashboard);
@@ -103,7 +209,7 @@ test('attention separates stale and missing observations from failures and does 
   const f = await fixture(t), cookie = cookieOf(await f.setup());
   await watchFeed(f);
   const selected = ['monitor:m1', 'disk:v1', 'backup'];
-  assert.equal((await f.send('attention', { selected }, { cookie })).statusCode, 200);
+  assert.equal((await watchSave(f, cookie, selected)).statusCode, 200);
   await watchFeed(f, { at: Date.now() - 600000 });
   const stale = (await f.get('attention', cookie)).json();
   assert.deepEqual(stale.selected, selected);
@@ -123,7 +229,7 @@ test('attention Hermes requires active local worker, owner and a watched check; 
   const f = await fixture(t), owner = cookieOf(await f.setup());
   const member = cookieOf(await f.send('login', await addMember(f, owner)));
   await watchFeed(f, { apps: [{ name: 'Uptime Kuma', url: 'https://kuma.example.test/', source: 'Manual' }] });
-  const selection = await f.send('attention', { selected: ['monitor:m1'] }, { cookie: owner });
+  const selection = await watchSave(f, owner, ['monitor:m1']);
   assert.equal(selection.statusCode, 200);
   assert.equal(selection.json().checks[0].url, 'https://kuma.example.test/');
   const request = { key: 'monitor:m1' }, dir = join(f.dir, 'attention-hermes');
@@ -163,7 +269,7 @@ test('attention Hermes requires active local worker, owner and a watched check; 
 test('attention Hermes ignores a linked spool directory and does not create it on behalf of the worker', async t => {
   const f=await fixture(t), cookie=cookieOf(await f.setup());
   await watchFeed(f);
-  assert.equal((await f.send('attention', {selected:['monitor:m1']}, {cookie})).statusCode, 200);
+  assert.equal((await watchSave(f, cookie, ['monitor:m1'])).statusCode, 200);
   const target=join(f.dir,'other');
   await mkdir(target,{mode:0o700});
   await writeFile(join(target,'heartbeat.json'),JSON.stringify({version:1,generation:randomUUID(),at:Date.now()}),{mode:0o600});

@@ -99,14 +99,16 @@ export function Discover({
   save,
   Icon,
   refresh,
+  refreshState,
 }: {
   feed: Feed | null;
   existing: Entry[];
   busy: boolean;
   admin: boolean;
-  save: (entries: Entry[]) => void;
+  save: (entries: Entry[], fromSuggestions: boolean) => void;
   Icon: ComponentType<{ icon: string }>;
-  refresh: () => Promise<void>;
+  refresh: () => void;
+  refreshState: 'pending' | 'failed' | 'ready';
 }) {
   const [tab, setTab] = useState(admin ? 'Suggested' : 'Homepage');
   const [files, setFiles] = useState<Candidate[]>([]),
@@ -115,6 +117,10 @@ export function Discover({
   const [query, setQuery] = useState(''),
     [filter, setFilter] = useState('All');
   const [selected, setSelected] = useState<Map<string, Candidate>>(new Map());
+  const confirmed = refreshState === 'ready';
+  const currentFeed = confirmed && fresh(feed);
+  const feedLabel = confirmed ? (currentFeed ? 'Updated' : 'Stale') : 'Last confirmed';
+  const reviewLocked = busy || loading || (tab === 'Suggested' && !confirmed);
   const known = new Set(existing.map((a) => keyFor(a.url)));
   const pool = tab === 'Homepage' ? files : (feed?.apps ?? []);
   const unique = new Map<string, Candidate>();
@@ -122,17 +128,34 @@ export function Discover({
     const k = keyFor(a.url);
     if (k && !known.has(k) && !unique.has(k)) unique.set(k, a);
   }
+  const reviewed = new Map<string, Candidate>();
+  for (const [k, before] of selected) {
+    const current = unique.get(k);
+    if (
+      current &&
+      current.url === before.url &&
+      current.name === before.name &&
+      current.category === before.category
+    ) {
+      reviewed.set(k, current);
+    }
+  }
+  // Forget vanished or changed shortcuts; matching URLs alone do not preserve review.
+  if (reviewed.size !== selected.size) setSelected(reviewed);
+  const chosen = Array.from(reviewed.values());
   const all = Array.from(unique.values());
-  const rows = all.filter(
-    (a) =>
-      (filter === 'All' || a.sources.includes(filter)) &&
-      [a.name, a.category, a.url].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  const chosen = Array.from(selected.entries())
-    .filter(([k]) => !known.has(k))
-    .map(([, v]) => v);
+  const sources = ['All', ...new Set(all.flatMap((a) => a.sources))];
+  const source = sources.includes(filter) ? filter : 'All';
+  if (source !== filter) setFilter(source);
+  const search = query.trim().toLowerCase();
+  const matches = (a: Candidate) =>
+    (source === 'All' || a.sources.includes(source)) &&
+    [a.name, a.category, a.url].join(' ').toLowerCase().includes(search);
+  const filtered = all.filter(matches);
+  const outsideFilter = chosen.filter((a) => !matches(a));
+  const rows = [...outsideFilter, ...filtered];
   function toggle(a: Candidate) {
-    const next = new Map(selected);
+    const next = new Map(reviewed);
     const k = keyFor(a.url);
     if (next.has(k)) next.delete(k);
     else next.set(k, a);
@@ -168,6 +191,7 @@ export function Discover({
     }
   }
   function add() {
+    if (reviewLocked || !chosen.length) return;
     save(
       chosen.map((a) => ({
         name: a.name,
@@ -177,6 +201,7 @@ export function Discover({
         description: '',
         id: crypto.randomUUID(),
       })),
+      tab === 'Suggested',
     );
   }
   return (
@@ -189,7 +214,9 @@ export function Discover({
               disabled={loading || busy}
               aria-pressed={tab === t}
               onClick={() => {
+                if (tab === t) return;
                 setTab(t);
+                setSelected(new Map());
                 setQuery('');
                 setFilter('All');
               }}
@@ -231,26 +258,24 @@ export function Discover({
               </b>
               <small>
                 {feed?.at
-                  ? `${fresh(feed) ? 'Updated' : 'Stale'} · ${new Date(feed.at).toLocaleTimeString('en-GB')}`
-                  : 'No connected feed'}
+                  ? `${feedLabel} · ${new Date(feed.at).toLocaleTimeString('en-GB')}`
+                  : (confirmed ? 'No connected feed' : 'No confirmed suggestions')}
               </small>
             </div>
             <button
-              aria-label="Refresh suggestions"
-              disabled={loading || busy}
-              onClick={async () => {
-                setLoading(true);
-                try {
-                  await refresh();
-                } finally {
-                  setLoading(false);
-                }
-              }}
+              aria-label={refreshState === 'failed' ? 'Retry suggestions' : 'Refresh suggestions'}
+              disabled={refreshState === 'pending' || loading || busy}
+              onClick={refresh}
             >
-              <RefreshCw className={loading ? 'spin' : ''} />
+              <RefreshCw className={refreshState === 'pending' ? 'spin' : ''} />
+              {refreshState === 'failed' && 'Retry'}
             </button>
           </div>
-          {!feed?.at ? (
+          {refreshState === 'pending' ? (
+            <p role="status">Refreshing suggestions…</p>
+          ) : refreshState === 'failed' ? (
+            <p role="alert">Could not refresh suggestions. Retry before adding suggested apps.</p>
+          ) : !feed?.at ? (
             <p>Connect an operator feed or import a Homepage file. Nothing is scanned from your browser.</p>
           ) : !all.length ? (
             <p>All caught up. New services will appear here.</p>
@@ -259,12 +284,12 @@ export function Discover({
           )}
           {all.length > 0 && (
             <div className="source-filter">
-              {['All', ...new Set(all.flatMap((a) => a.sources))].map((s) => (
+              {sources.map((s) => (
                 <button
                   aria-label={'Filter: ' + s}
                   key={s}
                   onClick={() => setFilter(s)}
-                  aria-pressed={filter === s}
+                  aria-pressed={source === s}
                 >
                   {s === 'Proxy' ? 'NPM' : s === 'Homepage' ? 'Homepage links' : s}
                 </button>
@@ -284,10 +309,11 @@ export function Discover({
           />
         </div>
       )}
+      {outsideFilter.length > 0 && <p>Selected apps outside the filter are still included.</p>}
       <div className="candidates">
         {rows.map((a) => {
-          const on = selected.has(keyFor(a.url));
-          const flag = tab === 'Suggested' && fresh(feed) ? a.status : 'unknown';
+          const on = reviewed.has(keyFor(a.url));
+          const flag = tab === 'Suggested' && currentFeed ? a.status : 'unknown';
           return (
             <button
               key={a.url}
@@ -295,7 +321,7 @@ export function Discover({
               className="candidate"
               aria-label={'Select ' + a.name}
               aria-pressed={on}
-              disabled={busy || loading}
+              disabled={reviewLocked}
               onClick={() => toggle(a)}
             >
               <Icon icon={identify(a.name) || 'globe'} />
@@ -311,14 +337,14 @@ export function Discover({
             </button>
           );
         })}
-        {!!all.length && !rows.length && <p>No results. Try a different filter.</p>}
+        {!!all.length && !filtered.length && <p>No results. Try a different filter.</p>}
       </div>
-      {(all.length > 0 || chosen.length > 0) && (
+      {all.length > 0 && (
         <div className="selection">
           <button disabled={busy || !chosen.length} onClick={() => setSelected(new Map())}>
             Clear
           </button>
-          <button className="primary" disabled={busy || loading || !chosen.length} onClick={add}>
+          <button className="primary" disabled={reviewLocked || !chosen.length} onClick={add}>
             Add {chosen.length} {chosen.length === 1 ? 'app' : 'apps'}
           </button>
         </div>

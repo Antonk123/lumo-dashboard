@@ -139,8 +139,10 @@ section.attention-strip {
 }
 .attention-sheet-foot {
   justify-content: space-between;
+  flex-wrap: wrap;
   border-top: 1px solid var(--line);
 }
+.attention-editor-status { flex: 0 0 100%; font-size: 13px; }
 .attention-sheet .primary.attention-primary {
   margin-left: auto;
   min-height: 44px;
@@ -179,6 +181,7 @@ section.attention-strip {
   cursor: pointer;
 }
 .attention-option:has(input:checked) { background: var(--tint); }
+.attention-option:has(input:disabled) { cursor: not-allowed; }
 .attention-option:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -3px; }
 .attention-option input {
   flex: none;

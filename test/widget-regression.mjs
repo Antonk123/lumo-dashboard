@@ -1,0 +1,275 @@
+// Run after npm run build: CHROMIUM=/usr/bin/chromium node test/widget-regression.mjs
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, test } from 'node:test';
+import { chromium } from 'playwright';
+import { createApp } from '../server.mjs';
+
+const data = await mkdtemp(join(tmpdir(), 'lumo-widget-regression-'));
+const feedPath = join(data, 'discovery.json');
+const desktop = { width: 1440, height: 940 };
+const cold = { id: 'cold', name: 'Cold room', value: 0, unit: '°C' };
+const fresh = {
+  version: 1,
+  apps: [],
+  metrics: { lights: 4, entities: 12 },
+  sensors: [cold],
+  disks: [
+    { id: 'pool', name: 'Pool', total: 100, free: 0 },
+    { id: 'cache', name: 'Cache', total: 5_000_000, free: 1_000_000 },
+    { id: 'scratch', name: 'Scratch', total: 1_000_000_000, free: 5000 },
+  ],
+};
+const errors = [];
+const external = [];
+let server, browser, context, page, home;
+
+async function feed(snapshot, age = 0) {
+  if (snapshot) await writeFile(feedPath, JSON.stringify({ ...snapshot, at: Date.now() - age }));
+  else await rm(feedPath, { force: true });
+}
+
+const widget = (type) => page.locator(`[data-widget="${type}"]`);
+const dialog = () => page.getByRole('dialog');
+const button = (name, root = page) => root.getByRole('button', { name, exact: true });
+const click = (name, root) => button(name, root).click();
+const studio = (name) => click(name, dialog());
+const fact = (panel, name) => panel.locator('.wd-facts').getByText(name, { exact: true }).locator('..').locator('dd');
+
+async function details(name, type) {
+  await click(`View ${name}`, widget(type));
+  await dialog().waitFor();
+  return dialog();
+}
+
+async function closeDetails() {
+  await click('Close', dialog());
+  await dialog().waitFor({ state: 'hidden' });
+}
+
+async function reload(state) {
+  const discovery = page.waitForResponse((response) => response.url() === home + 'api/discovery' && response.ok());
+  await page.reload();
+  assert.equal((await (await discovery).json()).state, state);
+  await widget('system').getByText('Online', { exact: true }).waitFor();
+}
+
+before(async () => {
+  await feed(fresh);
+  server = await createApp(data, 'a'.repeat(40));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  home = `http://127.0.0.1:${server.address().port}/`;
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
+  context = await browser.newContext({ viewport: desktop, serviceWorkers: 'block' });
+  await context.route('**/*', (route) => {
+    const url = route.request().url();
+    if (url.startsWith(home)) return route.continue();
+    external.push(url);
+    return route.abort();
+  });
+  page = await context.newPage();
+  page.setDefaultTimeout(3000);
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') errors.push(message.text());
+  });
+  await page.goto(home);
+  await page.getByLabel('Setup code', { exact: true }).fill((await readFile(join(data, 'setup-code'), 'utf8')).trim());
+  await page.getByLabel('Username', { exact: true }).fill('widgetqa');
+  await page.getByLabel('Password', { exact: true }).fill(randomBytes(22).toString('hex'));
+  await click('Create account');
+  await widget('system').getByText('Online', { exact: true }).waitFor();
+  await reload('fresh');
+  await click('Widgets');
+  await studio('Library');
+  await studio('Add Home Assistant');
+  await studio('Configure Home Assistant');
+  await studio('Cold room');
+  await studio('Apply');
+  await studio('Library');
+  await studio('Add Storage');
+  await studio('Configure Storage');
+  await studio('Remove Data volume');
+  await studio('Add Scratch');
+  await studio('20%');
+  await studio('Apply');
+  await studio('Library');
+  await studio('Add Internet');
+  await studio('Library');
+  await studio('Add Downloads');
+  await studio('Configure Downloads');
+  await studio('Small');
+  await studio('Apply');
+  await studio('Save widgets');
+  await dialog().waitFor({ state: 'hidden' });
+});
+
+after(async () => {
+  await browser?.close();
+  if (server?.listening) await new Promise((resolve) => server.close(resolve));
+  await rm(data, { force: true, recursive: true });
+  assert.deepEqual(errors, [], 'uncaught browser or console errors');
+  assert.deepEqual(external, [], 'requests outside the disposable app');
+});
+
+test('Home Assistant identifies a missing selected sensor without losing integration counts', async () => {
+  await reload('fresh');
+  await click('Next widgets');
+  await widget('ha').getByText('0 °C', { exact: true }).waitFor();
+  await widget('ha').getByText('Cold room', { exact: true }).waitFor();
+
+  await feed({ ...fresh, sensors: [{ id: 'hall', name: 'Hall', value: 20, unit: '°C' }] });
+  await reload('fresh');
+  await click('Next widgets');
+  const panel = await details('Home Assistant', 'ha');
+  await panel.getByText('Lights on', { exact: true }).waitFor();
+  assert.match(await panel.locator('.wd-facts').innerText(), /Lights on\s+4.*Entities\s+12.*Hall\s+20 °C/s);
+  assert.match(await widget('ha').locator('.wd-body').innerText(), /—.*Configured sensor unavailable/s);
+  assert.match(await panel.locator('.wd-summary').innerText(), /—.*Configured sensor unavailable/s);
+  await closeDetails();
+});
+
+test('mobile page count stays visible and in Chromium’s accessibility tree after a swipe', async () => {
+  const cdp = await context.newCDPSession(page);
+  const status = page.locator('.wd-pager [aria-live="polite"]');
+  try {
+    await feed(fresh);
+    for (const viewport of [{ width: 393, height: 852 }, { width: 320, height: 568 }]) {
+      await page.setViewportSize(viewport);
+      await reload('fresh');
+      assert.equal(await status.isVisible(), true, `page counter is hidden at ${viewport.width}px`);
+      assert.equal(await status.innerText(), '1 / 2');
+      const { x, y, width, height } = await page.locator('.wd-cards').boundingBox();
+      const touchY = Math.round(y + height / 2);
+      const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: fraction == null ? [] : [{ x: Math.round(x + width * fraction), y: touchY }],
+      });
+      await touch('touchStart', 0.8);
+      await touch('touchMove', 0.54);
+      await touch('touchMove', 0.25);
+      await touch('touchEnd');
+      await widget('ha').waitFor();
+      assert.equal(await status.innerText(), '2 / 2');
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree');
+      const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+      assert.ok(nodes.some(({ ignored, properties, childIds }) => {
+        const prop = (key) => properties?.find(({ name }) => name === key)?.value.value;
+        return !ignored && prop('live') === 'polite' && prop('atomic') === true &&
+          childIds?.map((id) => byId.get(id)?.name?.value).join('').replace(/\s/g, '') === '2/2';
+      }), 'updated counter is exposed as an atomic polite live region');
+      await click('Next widgets');
+      assert.equal(await status.innerText(), '1 / 2');
+      await click('Previous widgets');
+      assert.equal(await status.innerText(), '2 / 2');
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), viewport.width);
+      assert.equal(await page.evaluate(() => {
+        const pager = document.querySelector('.wd-pager').getBoundingClientRect();
+        return [...document.querySelectorAll('.clock > *')].some((el) => {
+          const text = document.createRange();
+          text.selectNodeContents(el);
+          const { left, right, top, bottom } = text.getBoundingClientRect();
+          return left < pager.right && right > pager.left && top < pager.bottom && bottom > pager.top;
+        });
+      }), false, `counter and arrows overlap the clock at ${viewport.width}px`);
+    }
+  } finally {
+    await cdp.detach();
+    await page.setViewportSize(desktop);
+  }
+});
+
+test('Storage keeps tiny positive capacities distinct from zero and preserves the threshold', async () => {
+  await feed(fresh);
+  await reload('fresh');
+  const storage = widget('storage');
+  const pool = button('View Pool · Low space', storage);
+  await pool.click();
+  assert.match(await dialog().locator('.wd-summary').innerText(), /Low space.*0 GB\s+free/s);
+  assert.match(await dialog().locator('.wd-facts').innerText(), /Free space\s+0%.*Capacity\s+100 B.*Warning below\s+20%/s);
+  await closeDetails();
+
+  const cache = button('View Cache', storage);
+  assert.match(await cache.innerText(), /1 MB\s+· 20%/);
+  assert.equal(await cache.getAttribute('data-low'), null);
+  const panel = await details('Cache', 'storage');
+  assert.match(await panel.locator('.wd-facts').innerText(), /Capacity\s+5 MB/);
+  await closeDetails();
+
+  const scratch = button('View Scratch · Low space', storage);
+  assert.match(await scratch.innerText(), /5 KB/);
+  await scratch.click();
+  assert.match(await dialog().locator('.wd-facts').innerText(), /Capacity\s+1 GB/);
+  await closeDetails();
+});
+
+test('Internet uses the same download precision in the headline and details', async () => {
+  for (const [downloadMbps, expected] of [[233.456, '233.46 Mbit/s'], [0, '0 Mbit/s']]) {
+    await feed({ ...fresh, stats: { downloadMbps, uploadMbps: 22.225, latencyMs: 0 } });
+    await reload('fresh');
+    await click('Next widgets');
+    const panel = await details('Internet', 'wan');
+    const facts = panel.locator('.wd-facts');
+    assert.match(await facts.innerText(), /Upload\s+22\.23 Mbit\/s.*Latency\s+0 ms/s);
+    const detail = await fact(panel, 'Download').innerText();
+    assert.equal(detail, expected);
+    assert.equal(await widget('wan').locator('.wd-body > strong').innerText(), detail);
+    assert.equal(await panel.locator('.wd-summary > strong').innerText(), detail);
+    await closeDetails();
+  }
+});
+
+test('Downloads distinguishes an unconnected source from stale or missing telemetry', async () => {
+  const downloads = widget('download');
+  const cases = [
+    [fresh, 0, 'fresh', 'Source not connected'],
+    [{ ...fresh, stats: { downloadBps: 12_340_000, queued: 3 } }, 310_000, 'stale', 'Source status unknown'],
+    [{ ...fresh, version: 99 }, 0, 'invalid', 'Source status unknown'],
+    [null, 0, 'missing', 'Source status unknown'],
+  ];
+  await page.setViewportSize({ width: 320, height: 568 });
+  try {
+    for (const [snapshot, age, state, expected] of cases) {
+      await feed(snapshot, age);
+      await reload(state);
+      await click('Next widgets');
+      if (state === 'fresh') await widget('ha').getByText('0 °C', { exact: true }).waitFor();
+      const body = downloads.locator('.wd-body');
+      assert.equal(await body.locator('strong').innerText(), '—');
+      assert.deepEqual(await body.locator('small').allInnerTexts(), [expected]);
+      assert.ok(await body.getByText(expected, { exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth));
+      const panel = await details('Downloads', 'download');
+      assert.equal(await panel.locator('.wd-summary p').innerText(), expected);
+      assert.match(await panel.locator('.wd-facts').innerText(), /Download\s+—.*Queued\s+—/s);
+      await closeDetails();
+    }
+  } finally {
+    await page.setViewportSize(desktop);
+  }
+});
+
+test('Downloads preserves real zeroes, including a queue reading without a rate', async () => {
+  for (const [stats, headline, rate] of [
+    [{ downloadBps: 0, queued: 0 }, '0 MB/s', '0 B/s'],
+    [{ queued: 0 }, '—', '—'],
+    [{ downloadBps: 12_340_000, queued: 3 }, '12.34 MB/s', '12340000 B/s'],
+  ]) {
+    await feed({ ...fresh, stats });
+    await reload('fresh');
+    await click('Next widgets');
+    await widget('ha').getByText('0 °C', { exact: true }).waitFor();
+    const body = widget('download').locator('.wd-body');
+    assert.equal(await body.locator('strong').innerText(), headline);
+    const panel = await details('Downloads', 'download');
+    assert.doesNotMatch(await panel.innerText(), /Source not connected|Source status unknown/);
+    assert.equal(await fact(panel, 'Download').innerText(), rate);
+    assert.equal(await fact(panel, 'Queued').innerText(), String(stats.queued));
+    if (stats.downloadBps == null) assert.equal(await panel.locator('.wd-summary p').innerText(), '0 queued');
+    await closeDetails();
+  }
+});
