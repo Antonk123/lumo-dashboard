@@ -3,6 +3,7 @@
 !api.mjs
 !layout.mjs
 !discovery.mjs
+!attention.mjs
 !package.json
 !package-lock.json
 !index.html
