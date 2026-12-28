@@ -1,6 +1,7 @@
 **
 !server.mjs
 !api.mjs
+!discovery.mjs
 !package.json
 !package-lock.json
 !index.html

@@ -19,18 +19,31 @@ export class ApiError extends Error {
     super(message);
   }
 }
-export async function api<T>(path: string, method = 'GET', value?: unknown): Promise<T> {
+export async function api<T>(
+  path: string,
+  method = 'GET',
+  value?: unknown,
+  tag?: { current: string },
+): Promise<T> {
   const response = await fetch('/api/' + path, {
     method,
     cache: 'no-store',
     credentials: 'same-origin',
     redirect: 'error',
-    headers: value === undefined ? {} : { 'X-Lumo': '1', 'Content-Type': 'application/json' },
+    headers:
+      value === undefined
+        ? {}
+        : {
+            'X-Lumo': '1',
+            'Content-Type': 'application/json',
+            ...(tag?.current ? { 'If-Match': tag.current } : {}),
+          },
     body: value === undefined ? undefined : JSON.stringify(value),
     signal: AbortSignal.timeout(15000),
   });
   const result = response.status === 204 ? null : await response.json();
   if (!response.ok) throw new ApiError(result?.error || 'Request failed. Please try again.', response.status);
+  if (tag) tag.current = response.headers.get('etag') || '';
   return result;
 }
 export function message(error: unknown) {

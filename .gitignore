@@ -13,3 +13,7 @@ coverage/
 *.tar.gz
 *.pem
 .DS_Store
+__pycache__/
+*.pyc
+discovery.json
+collector.local.json

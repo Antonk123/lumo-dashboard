@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 // Probe a real HTTP listener. The runner owns the expected release and seed value.
 const [url, revision, label] = process.argv.slice(2);
 assert.ok(url && revision && label, 'usage: node smoke.mjs ORIGIN REVISION LABEL');
-const get = path => fetch(new URL(path, url), { redirect: 'error', signal: AbortSignal.timeout(8000) });
+const get = (path) => fetch(new URL(path, url), { redirect: 'error', signal: AbortSignal.timeout(8000) });
 const health = await get('/healthz');
 assert.equal(health.status, 200);
 const build = await health.json();
@@ -12,7 +12,12 @@ assert.equal(build.revision, revision);
 const page = await get('/');
 assert.equal(page.status, 200);
 const body = await page.text();
-assert.ok(body.includes(`name="application-name" content="${label}"`), 'persistent label mismatch');
+const escaped = label
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;');
+assert.ok(body.includes(`name="application-name" content="${escaped}"`), 'persistent label mismatch');
 assert.ok(body.includes(build.version));
 assert.ok(body.includes('rel="manifest"'));
 assert.equal((await get('/api/dashboard')).status, 401);
