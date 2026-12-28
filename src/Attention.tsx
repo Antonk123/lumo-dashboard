@@ -13,6 +13,41 @@ type Draft = Pick<Snapshot, 'selected' | 'available' | 'tag'> & { maxChecks: num
 type Panel = { kind: 'list' | 'edit' | 'result' } | { kind: 'detail' | 'confirm'; key: string };
 type Sync = { read: symbol | null; writing: boolean; loaded: boolean; refresh: () => Promise<void> };
 const refreshInterval = 10_000;
+const maxQuestionBytes = 600;
+const textEncoder = new TextEncoder();
+// Match the API gate; the worker independently checks again before model submission.
+const questionControls = /(?:[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?![\u200c\u200d])\p{Cf})/u;
+const questionDirective = /@(?:(?:file|folder|git|url):|(?:diff|staged)\b)/;
+
+function questionSuggestions(check: Check) {
+  // Use only the alert type and a short display name, never the source URL or raw summary.
+  const label = check.label.trim();
+  const subject = label && Array.from(label).length <= 50 && !/\p{C}/u.test(label)
+    && !/(?:@|[\\/:]|\b[\da-z-]+\.[a-z][\da-z-]*\b|\b(?:\d{1,3}\.){3}\d{1,3}\b)/i.test(label)
+    ? `“${label}”` : 'this check';
+  const storage = check.source === 'Storage collector';
+  const backup = check.source === 'Proxmox Backup Server';
+  const context = {
+    down: `The last check for ${subject} reported no response.`,
+    warning: storage ? `The storage check for ${subject} warned about free space.`
+      : backup ? `The backup check for ${subject} reported a failed job.` : `Lumo shows a warning for ${subject}.`,
+    stale: `The last reading for ${subject} is not fresh.`,
+    unknown: `There’s no confirmed reading for ${subject}.`,
+    ok: `The latest check for ${subject} passed.`,
+  }[check.state];
+  const prompts = {
+    down: ['What should I check first?', 'Does this need my attention now?', 'What can cause this alert?'],
+    warning: storage
+      ? ['Is this urgent?', 'What’s a safe first check?', 'When should I free up space?']
+      : backup
+        ? ['What should I check first?', 'Can I tell if a recent backup succeeded?', 'Is this urgent?']
+        : ['Is this urgent?', 'What should I check first?', 'What does this warning mean?'],
+    stale: ['How can I check if it’s still a problem?', 'Why might the reading be old?'],
+    unknown: ['How can I check it myself?', 'Why might the reading be missing?'],
+    ok: ['What does this check tell me?', 'What would be a sign of trouble?'],
+  }[check.state];
+  return prompts.map((label) => ({ label, text: `${context} ${label}` }));
+}
 
 async function watchlist(tag = '', selected?: string[]): Promise<Snapshot> {
   // Each response owns its tag; an abandoned poll must not update the editor precondition.
@@ -173,6 +208,7 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
   const [error, setError] = useState('');
   const [panel, setPanel] = useState<Panel | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [question, setQuestion] = useState('');
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [writeError, setWriteError] = useState('');
@@ -182,6 +218,8 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
   const description = useId();
   const count = useId();
   const agentHint = useId();
+  const questionId = useId();
+  const questionHint = useId();
 
   useEffect(() => {
     if (!active) {
@@ -329,11 +367,16 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
     applySnapshot(latest);
     resetDraft(latest);
   });
+  const questionTooLong = textEncoder.encode(question).length > maxQuestionBytes;
+  const questionInvalid = /[\ud800-\udfff]/u.test(question) || questionControls.test(question)
+    || question.trimStart().startsWith('/') || questionDirective.test(question);
+  const canSend = !!question.replace(/[\u200c\u200d]/g, '').trim() && !questionTooLong && !questionInvalid;
   const ask = () => {
-    if (!check || panel?.kind !== 'confirm' || agentReason) return;
+    if (!check || panel?.kind !== 'confirm' || agentReason || !canSend) return;
     const { key } = check;
-    void write(() => api<{ job: Job }>('attention/hermes', 'POST', { key }), ({ job: queued }) => {
+    void write(() => api<{ job: Job }>('attention/hermes', 'POST', { key, message: question }), ({ job: queued }) => {
       setView((current) => current && { ...current, job: queued });
+      setQuestion('');
       inspect(key);
     });
   };
@@ -389,10 +432,21 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
             </>
           ) : confirming && check ? (
             <>
-              <p>Request a read-only analysis of <strong>{check.label}</strong> from the fixed Hermes agent.</p>
-              <p>Lumo queues the check’s identifier, display label, source, status, summary and observed time. The agent receives only the source, status, observed time and relevant storage percentages or backup counts.</p>
-              <p>No URLs or free text are sent to the agent. This request does not contact or change the monitored service.</p>
-              <p>Read the analysis here when it is ready, or reopen it from Watchlist → View Hermes request.</p>
+              <div className="attention-intro attention-question-context"><strong>{check.label}</strong><Badge state={check.state} /></div>
+              <div className="attention-suggestions" role="group" aria-label="Suggested questions">
+                {questionSuggestions(check).map(({ label, text }) => <button key={label} type="button"
+                  disabled={busy} onClick={() => setQuestion(text)}>{label}</button>)}
+              </div>
+              <div className="attention-question">
+                <label htmlFor={questionId}>Your question</label>
+                <textarea id={questionId} value={question} onChange={(event) => setQuestion(event.currentTarget.value)}
+                  placeholder="Pick a suggestion or write your own…" rows={3} disabled={busy}
+                  aria-describedby={questionHint} aria-invalid={questionTooLong || questionInvalid || undefined} />
+                <p id={questionHint} className={questionTooLong || questionInvalid ? 'attention-error' : ''}>
+                  {questionTooLong ? 'Try a shorter question.' : questionInvalid ? 'Use plain text without commands or attachment references.'
+                    : 'Only your question goes to Hermes and its model provider. Leave out passwords and private links.'}
+                </p>
+              </div>
               {agentReason && <p id={agentHint} className="attention-error" role="status">{agentReason}</p>}
               {writeError && <p className="attention-error" role="alert">{writeError}</p>}
             </>
@@ -442,13 +496,13 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
           ) : confirming ? (
             <>
               <button type="button" onClick={backToCheck} disabled={busy}>Cancel</button>
-              <button type="button" className="primary attention-primary" onClick={ask} disabled={busy || !!agentReason}
-                aria-describedby={agentReason ? agentHint : undefined}>{busy ? 'Queueing…' : 'Queue analysis'}</button>
+              <button type="button" className="primary attention-primary" onClick={ask} disabled={busy || !!agentReason || !canSend}
+                aria-describedby={agentReason ? agentHint : undefined}>{busy ? 'Sending…' : 'Send to Hermes'}</button>
             </>
           ) : (
             <>
               {check ? <button type="button" disabled={!!agentReason} aria-describedby={agentReason ? agentHint : undefined}
-                onClick={() => setPanel({ kind: 'confirm', key: check.key })}>Ask Hermes</button>
+                onClick={() => { setQuestion(''); setWriteError(''); setPanel({ kind: 'confirm', key: check.key }); }}>Ask Hermes</button>
                 : !viewingResult && <button type="button" disabled={!view} onClick={openEditor}><Settings2 aria-hidden="true" />Edit watchlist</button>}
               <button type="button" className="primary attention-primary" onClick={dismiss}>Done</button>
             </>

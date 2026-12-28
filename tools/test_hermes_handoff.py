@@ -42,9 +42,53 @@ class HandoffTest(unittest.TestCase):
     def result(self):
         return json.loads((self.spool / 'result.json').read_text(encoding='utf-8'))
 
-    def poll(self):
+    def poll(self, *, legacy=True):
         from hermes_handoff import consume
-        return consume(self.spool, self.journal, self.runner, now_ms=self.now)
+        if not legacy:
+            return consume(self.spool, self.journal, self.runner, now_ms=self.now)
+        return consume(self.spool, self.journal, self.runner, now_ms=self.now, request_version=1)
+
+    def text_request(self, message):
+        return {**{field: self.request[field] for field in ('id', 'generation', 'key', 'queuedAt')},
+                'version': 2, 'message': message}
+
+    def test_composed_message_reaches_model_exactly_once_without_hidden_metadata(self):
+        message = '  What should I check?\n\tOne suggestion, please. 🔧  '
+        request = self.text_request(message)
+        self.write('request.json', request)
+        self.assertEqual(self.poll(legacy=False), 'completed')
+        self.assertEqual(self.poll(legacy=False), 'already-result')
+        self.runner.assert_called_once_with(message)
+        self.assertEqual(self.result(), {'version': 1, 'id': self.request_id, 'state': 'completed',
+                                         'answer': self.runner.return_value})
+
+    def test_composed_message_validation_is_fail_closed(self):
+        for values in (dict(message=None), dict(message=' \t\n\u00a0'), dict(message='🔧'*150+'x'),
+                       dict(message='test\x00'), dict(message='test\x1b'), dict(message='test\r'),
+                       dict(message='test\u0085'), dict(message='test\u202e'), dict(message='test\ud800'),
+                       dict(message='\u200d'), dict(message='  /status'), dict(message='Check @file:example'),
+                       dict(message='Check\n@folder:example'), dict(message='@url:https://example.invalid/'),
+                       dict(message='@git:HEAD'), dict(message='@diff'), dict(message='@staged'),
+                       dict(label='Not allowed'), dict(source='Uptime Kuma'), dict(state='down')):
+            with self.subTest(values=values):
+                self.write('request.json', dict(self.text_request('Hello.'), **values))
+                self.assertEqual(self.poll(legacy=False), 'invalid-spool')
+        self.runner.assert_not_called()
+        self.write('request.json', self.text_request('🔧'*150))
+        self.assertEqual(self.poll(legacy=False), 'completed')
+        self.runner.assert_called_once_with('🔧'*150)
+
+    def test_legacy_observation_does_not_run_on_default_composer_path(self):
+        self.assertEqual(self.poll(legacy=False), 'invalid-spool')
+        self.runner.assert_not_called()
+
+    def test_reused_text_request_id_with_changed_message_does_not_run(self):
+        self.write('request.json', self.text_request('First question.'))
+        self.assertEqual(self.poll(legacy=False), 'completed')
+        (self.spool / 'result.json').unlink()
+        self.write('request.json', self.text_request('Different question.'))
+        self.assertEqual(self.poll(legacy=False), 'invalid-spool')
+        self.runner.assert_called_once_with('First question.')
 
     def test_journal_loss_without_receipt_never_recreates_or_repeats_a_run(self):
         self.assertEqual(self.poll(), 'completed')
