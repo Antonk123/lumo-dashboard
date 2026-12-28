@@ -29,6 +29,7 @@ import {
   Plus,
   Search,
   Server,
+  Settings as Gear,
   Settings2,
   Star,
   Sun,
@@ -57,6 +58,7 @@ import { WidgetStudio } from './WidgetStudio';
 import { WidgetDeck } from './WidgetDeck';
 import { Attention } from './Attention';
 import { GroupEditor } from './Groups';
+import { Settings } from './Settings';
 import { FolderPlus, Compass } from 'lucide-react';
 
 const icons = {
@@ -261,20 +263,19 @@ function Editor({
       icon,
     });
   }
-  if (deleting)
-    return (
-      <>
+  const cancelDelete = useRef<HTMLButtonElement>(null);
+  const startDelete = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (deleting) cancelDelete.current?.focus(); }, [deleting]);
+  return (
+    <>
+      {deleting && <>
         <p>Remove {initial?.name} from your dashboard and favorites? The service itself will not change.</p>
         <div className="between">
-          <button onClick={() => setDeleting(false)}>Cancel</button>
-          <button className="danger" disabled={busy} onClick={remove}>
-            Confirm deletion
-          </button>
+          <button ref={cancelDelete} disabled={busy} onClick={() => { setDeleting(false); requestAnimationFrame(() => startDelete.current?.focus()); }}>Cancel</button>
+          <button className="danger" disabled={busy} onClick={remove}>Confirm deletion</button>
         </div>
-      </>
-    );
-  return (
-    <form onSubmit={submit}>
+      </>}
+    <form onSubmit={submit} hidden={deleting} style={deleting ? { display: 'none' } : undefined}>
       <label>
         App name
         <input
@@ -386,20 +387,27 @@ function Editor({
         Save app
       </button>
       {initial && (
-        <button type="button" className="danger" disabled={busy} onClick={() => setDeleting(true)}>
+        <button ref={startDelete} type="button" className="danger" disabled={busy} onClick={() => setDeleting(true)}>
           Delete app
         </button>
       )}
-    </form>
+    </form></>
   );
 }
 function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
   const admin = user.role === 'admin';
   const tag = useRef(''),
     sample = useRef(0),
-    generation = useRef(0);
-  const [feed, setFeed] = useState<Feed | null>(null),
-    [loadError, setLoadError] = useState('');
+    feedGeneration = useRef(0);
+  const [loadError, setLoadError] = useState('');
+  const [feedRequest, setFeedRequest] = useState({
+    snapshot: null as Feed | null,
+    generation: 0,
+    pending: true,
+    failed: false,
+  });
+  // Only Discover keeps the review snapshot when the feed request fails.
+  const feed = feedRequest.failed ? null : feedRequest.snapshot;
   const [data, setData] = useState<Dashboard>(empty),
     [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false);
@@ -415,15 +423,23 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     [metrics, setMetrics] = useState<Metrics | null>(null);
   const [page, setPage] = useState('home'),
     [notice, setNotice] = useState('');
+  const [watchlistError, setWatchlistError] = useState('');
+  const [settingsVisit, setSettingsVisit] = useState(0);
+  const [settingsRequest, setSettingsRequest] = useState(0);
+  const settingsRequestSequence = useRef(0);
   async function reloadFeed() {
     if (!admin) return;
-    const n = ++generation.current;
+    const n = ++feedGeneration.current;
+    setFeedRequest((previous) => ({ ...previous, generation: n, pending: true }));
     try {
       const value = await api<Feed>('discovery');
-      if (n === generation.current) setFeed(value);
+      if (value.state === 'invalid') throw new Error('Invalid discovery feed');
+      if (n === feedGeneration.current) {
+        setFeedRequest({ snapshot: value, generation: n, pending: false, failed: false });
+      }
     } catch (e) {
-      if (n === generation.current) {
-        setFeed(null);
+      if (n === feedGeneration.current) {
+        setFeedRequest((previous) => ({ ...previous, pending: false, failed: true }));
         if (e instanceof ApiError && e.status === 401) signedOut();
       }
     }
@@ -475,7 +491,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     document.addEventListener('visibilitychange', update);
     return () => {
       live = false;
-      generation.current++;
+      feedGeneration.current++;
       clearInterval(timer);
       clearInterval(tick);
       document.removeEventListener('visibilitychange', update);
@@ -534,6 +550,11 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     return save({ favorites: [...f, a.id] }, false);
   }
   function go(k: string) {
+    if (k === 'settings') {
+      setSettingsVisit((visit) => visit + 1);
+      setSettingsRequest(0);
+      requestAnimationFrame(() => document.getElementById('settings-heading')?.focus({ preventScroll: true }));
+    }
     setPage(k);
     setActive(null);
     setError('');
@@ -556,7 +577,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     setBusy(true);
     try {
       await api('users', 'POST', fields);
-      show('Account');
+      show(page === 'settings' ? '' : 'Account');
       setNotice('Account created. They can now sign in.');
     } catch (err) {
       fail(err);
@@ -591,10 +612,20 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     rel: 'noopener noreferrer',
   });
   const errorBox = error && <p role="alert">{error}</p>;
+  const appearance = (
+    <div className="themes">
+      {(['dark', 'light', 'system'] as const).map((t) => (
+        <button key={t} aria-pressed={data.theme === t} disabled={busy || !loaded} onClick={() => save({ theme: t }, false)}>
+          {t === 'dark' ? <Moon /> : t === 'light' ? <Sun /> : <Monitor />}
+          {t[0].toUpperCase() + t.slice(1)}
+        </button>
+      ))}
+    </div>
+  );
   const searchButton = (
     <button className="search" onClick={() => show('Search')}>
       <Search />
-      Search apps and services… <kbd>⌘ K</kbd>
+      <span>Search apps and services…</span> <kbd>⌘ K</kbd>
     </button>
   );
   const appRow = (a: Entry) => (
@@ -623,6 +654,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     </article>
   );
   const home = page === 'home';
+  const settings = page === 'settings';
   return (
     <>
       <div className={'sky ' + (home ? '' : 'short')} />
@@ -639,6 +671,9 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                 Widgets
               </button>
             )}
+            {loaded && <button className="settings-trigger" aria-label="Settings" aria-current={settings ? 'page' : undefined} onClick={() => go('settings')}>
+              <Gear aria-hidden="true" /><span>Settings</span>
+            </button>}
             <button className="user" aria-label="Account" onClick={() => show('Account')}>
               <span>{user.username.slice(0, 2).toUpperCase()}</span>
               <b>{user.username}</b>
@@ -656,11 +691,35 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
           ) : (
             <LoaderCircle className="spin" />
           )
-        ) : (
+        ) : <>
+          {admin && (home || settings) && <div className={'attention-host' + (settings ? ' settings-attention' : '')}>
+            <Attention active={!panel} settingsRequest={settings ? settingsRequest : 0} onInitialLoadError={setWatchlistError} />
+          </div>}
+          {settings ? (
+            <Settings key={settingsVisit} data={data} user={user} busy={busy} feed={feed} currentFeed={freshFeed} feedFailed={feedRequest.failed} notice={notice}
+              appearance={appearance} renderApp={(a) => (
+                <div className="settings-app" key={a.id}>
+                  <div className="settings-app-summary"><SymbolIcon icon={a.icon} /><div>
+                    <strong>{a.name}</strong><small>{new URL(a.url).hostname} · {a.category}</small>
+                  </div></div>
+                  <button className={'bare ' + (pins.includes(a) ? 'starred' : '')} aria-label={(pins.includes(a) ? 'Unfavorite ' : 'Favorite ') + a.name}
+                    aria-pressed={pins.includes(a)} disabled={busy} onClick={() => favorite(a)}><Star aria-hidden="true" /></button>
+                  <button aria-label={'Edit ' + a.name} disabled={busy} onClick={() => edit(a)}>Edit</button>
+                </div>
+              )}
+              newApp={() => edit()}
+              newGroup={() => { setGroupId(''); show('New group'); }}
+              editGroup={(id) => { setGroupId(id); show('Edit group'); }}
+              openFavorites={() => show('Favorites')} openWidgets={() => show('Widgets')}
+              openWatchlist={() => setSettingsRequest(++settingsRequestSequence.current)}
+              cancelWatchlist={() => setSettingsRequest(0)}
+              watchlistError={watchlistError}
+              openDiscover={() => show('Discover')} openSystem={() => show('System')}
+              newUser={() => show('New user')} logout={logout} />
+          ) : (
           <>
             {home && (
               <>
-                {admin && <Attention active={!panel} />}
                 <div className="clock">
                   <div>{localTime(now)}</div>
                   <p>{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
@@ -814,7 +873,8 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
               )}
             </section>
           </>
-        )}
+          )}
+        </>}
         <footer>
           Lumo {metrics?.version} · {user.username}
         </footer>
@@ -842,10 +902,20 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
           {panel === 'Discover' && (
             <Discover
               admin={admin}
-              feed={feed}
+              feed={feedRequest.snapshot}
+              refreshState={feedRequest.pending ? 'pending' : feedRequest.failed ? 'failed' : 'ready'}
               existing={data.apps}
               busy={busy}
-              save={(entries) => save({ apps: [...data.apps, ...entries] })}
+              save={(entries, fromSuggestions) => {
+                // A refresh may have started before React committed the pending UI.
+                if (
+                  fromSuggestions &&
+                  (feedRequest.pending || feedRequest.failed || feedRequest.generation !== feedGeneration.current)
+                ) {
+                  return;
+                }
+                void save({ apps: [...data.apps, ...entries] });
+              }}
               refresh={reloadFeed}
               Icon={SymbolIcon}
             />
@@ -960,19 +1030,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                 Signed in as <b>{user.username}</b> · {user.role}
               </p>
               {notice && <p role="status">{notice}</p>}
-              <div className="themes">
-                {(['dark', 'light', 'system'] as const).map((t) => (
-                  <button
-                    key={t}
-                    aria-pressed={data.theme === t}
-                    disabled={busy || !loaded}
-                    onClick={() => save({ theme: t }, false)}
-                  >
-                    {t === 'dark' ? <Moon /> : t === 'light' ? <Sun /> : <Monitor />}
-                    {t[0].toUpperCase() + t.slice(1)}
-                  </button>
-                ))}
-              </div>
+              {appearance}
               {user.role === 'admin' && (
                 <button className="result" onClick={() => show('New user')}>
                   <UserPlus />

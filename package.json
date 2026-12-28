@@ -1,6 +1,6 @@
 {
   "name": "lumo-dashboard",
-  "version": "0.4.0-dev.1",
+  "version": "0.5.0-dev.1",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,7 +11,7 @@
     "test": "node --test test/*.test.mjs",
     "check": "npm run build && node --check server.mjs && node --check smoke.mjs && npm test",
     "build": "tsc --noEmit && vite build",
-    "test:ui": "node test/browser.mjs && node test/attention-ui.mjs"
+    "test:ui": "node test/browser.mjs && node test/attention-ui.mjs && node test/settings-ui.mjs && node test/settings-ui.mjs --draft && node test/discover-regression.mjs && node test/widget-regression.mjs"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",

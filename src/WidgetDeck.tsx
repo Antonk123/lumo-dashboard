@@ -237,6 +237,7 @@ type Metric = {
   value: number | string | null | undefined;
   unit?: string;
   hint: string;
+  emptyHint?: string;
   rows: Rows;
   extra?: string;
   history?: number[];
@@ -312,10 +313,11 @@ function metric(type: MetricType, { card, board }: Item): Metric {
         value: card.target ? sensor?.value : m.lights,
         unit: card.target ? sensor?.unit : 'lights on',
         hint: card.target
-          ? (sensor?.name ?? 'Sensor unavailable')
+          ? (sensor?.name ?? 'Home Assistant')
           : m.entities == null
             ? 'Home Assistant'
             : `${m.entities} entities`,
+        emptyHint: card.target && feed && !sensor ? 'Configured sensor unavailable' : undefined,
         history: card.target ? undefined : history?.lights,
         rows: [
           ['Lights on', m.lights],
@@ -328,14 +330,15 @@ function metric(type: MetricType, { card, board }: Item): Metric {
     case 'unifi':
     case 'wan': {
       const wan = type === 'wan' || card.metric === 'download';
+      const down = s.downloadMbps;
       const rows: Rows = [
-        ['Download', reading(s.downloadMbps, ' Mbit/s')],
+        ['Download', reading(down, ' Mbit/s')],
         ['Upload', reading(s.uploadMbps, ' Mbit/s')],
         ['Latency', reading(s.latencyMs, ' ms')],
       ];
       if (type === 'unifi') rows.unshift(['Clients', m.clients], ['Network devices', m.devices]);
       return {
-        value: wan ? s.downloadMbps : m.clients,
+        value: wan ? (down == null ? undefined : number(down)) : m.clients,
         unit: wan ? 'Mbit/s' : 'clients',
         rows,
         hint: wan
@@ -385,16 +388,20 @@ function metric(type: MetricType, { card, board }: Item): Metric {
           ['Stopped', s.stopped],
         ],
       };
-    case 'download':
+    case 'download': {
+      const { downloadBps: rate, queued } = s;
+      const queue = queued == null ? undefined : `${queued} queued`;
       return {
-        value: s.downloadBps == null ? undefined : number(s.downloadBps / 1e6),
+        value: rate == null ? undefined : number(rate / 1e6),
         unit: 'MB/s',
-        hint: s.queued == null ? 'Download rate' : `${s.queued} queued`,
+        hint: queue ?? 'Download rate',
+        emptyHint: queue ?? (feed ? 'Source not connected' : 'Source status unknown'),
         rows: [
-          ['Download', reading(s.downloadBps, ' B/s')],
-          ['Queued', s.queued],
+          ['Download', reading(rate, ' B/s')],
+          ['Queued', queued],
         ],
       };
+    }
     case 'weather':
       return {
         value: s.temperatureC,
@@ -428,8 +435,9 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
   const short =
     card.name ||
     ({ uptime: 'Uptime', ha: 'Home', download: 'Queue' } as Partial<Record<MetricType, string>>)[type];
-  const { value, unit, hint, extra, issue, rows, uptime, history } = metric(type, item);
-  const note = value == null && !issue ? 'No data' : hint;
+  const { value, unit, hint, emptyHint, extra, issue, rows, uptime, history } = metric(type, item);
+  const emptyReason = value == null ? emptyHint : undefined;
+  const note = emptyReason ?? (value == null && !issue ? 'No data' : hint);
   const updated = !base.includes(type) && board.feed?.at ? `Updated ${time(board.feed.at)}` : '';
   const chart = uptime?.selected.length ? (
     <Timeline bars={uptime.bars} />
@@ -473,7 +481,9 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
           </b>
         </span>
         {amount}
-        {(card.size !== 'small' || issue) && <small>{note}</small>}
+        {(card.size !== 'small' || issue || emptyReason) && (
+          <small className={emptyReason ? 'wd-empty-reason' : undefined}>{note}</small>
+        )}
         {card.size !== 'small' && chart}
         {card.size === 'large' && <span className="wd-extra">{extra || updated}</span>}
       </button>
@@ -786,7 +796,7 @@ export function WidgetDeck(props: WidgetProps) {
     <div className="widget-deck">
       {pages > 1 && (
         <div className="wd-pager">
-          <span aria-live="polite">
+          <span aria-live="polite" aria-atomic="true">
             {current + 1} / {pages}
           </span>
           <button aria-label="Previous widgets" onClick={() => turn(-1)}>

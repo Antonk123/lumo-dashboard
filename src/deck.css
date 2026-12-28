@@ -145,6 +145,9 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.wd-body > .wd-empty-reason {
+  white-space: normal;
+}
 .wd-body strong,
 .wd-summary strong {
   display: block;
@@ -508,10 +511,12 @@
 @media (max-width: 760px) {
   .clock + .widget-deck .wd-pager {
     bottom: calc(100% + 62px);
-    padding: 0;
+    padding-left: 7px;
   }
   .wd-pager > span {
-    display: none;
+    font-size: 12px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
   }
   .wd-pinned {
     grid-template-columns: minmax(0, 1fr);

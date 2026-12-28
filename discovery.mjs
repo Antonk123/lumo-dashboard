@@ -57,10 +57,12 @@ function projectCluster({ nodes, quorum }) {
 function extras(data) {
   const clusters = projectRows(data.clusters, 16, projectCluster);
   const monitors = projectRows(data.monitors, 128, (row) => {
+    // Legacy feeds may omit the flag; a malformed flag cannot identify an individual check.
+    if (Object.hasOwn(row, 'group') && typeof row.group !== 'boolean') return null;
     const day = interval(row.day),
       week = interval(row.week);
     return day && week && ['up', 'down', 'unknown'].includes(row.state)
-      ? { state: row.state, day, week }
+      ? { state: row.state, day, week, ...(typeof row.group === 'boolean' ? { group: row.group } : {}) }
       : null;
   });
   const sensors = projectRows(data.sensors, 128, ({ value, unit }) =>
