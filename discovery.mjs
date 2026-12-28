@@ -1,12 +1,26 @@
 // No user-supplied address is ever fetched by this application. The operator owns the feed.
 import { createHash } from 'node:crypto';
-import { constants as fs } from 'node:fs';
+import { constants as fs, lstatSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 const limit = 512 * 1024;
+const MAX_SNAPSHOT_AGE = 300_000;
+const MAX_SNAPSHOT_SKEW = 30_000;
+function snapshotTimeState(at, now) {
+  if (!nonnegative(at) || at > now + MAX_SNAPSHOT_SKEW) return 'invalid';
+  return now - at > MAX_SNAPSHOT_AGE ? 'stale' : 'fresh';
+}
+export const freshSnapshot = (at, now) => snapshotTimeState(at, now) === 'fresh';
+export const freshObservation = (at, snapshotAt, now) => Number.isSafeInteger(at) && at > 0 &&
+  at <= Math.min(now, snapshotAt) && now - at <= MAX_SNAPSHOT_AGE;
 const empty = (state) => ({ state, at: null, apps: [], metrics: {}, disks: [], sources: [] });
 const sources = ['Portainer', 'Proxy', 'Homepage', 'Manual'];
 const flags = ['up', 'protected', 'down', 'running', 'stopped', 'unknown'];
+const monitorAliases = new Set([
+  'Proxmox', 'Proxmox Backup Server', 'Plex', 'qBittorrent for Plex', 'qBittorrent',
+  'Portainer', 'Tautulli', 'Audiobookshelf', 'qBittorrent for Audiobookshelf', 'Immich',
+  'Digital Calendar Wall', 'The Burrow', 'Speedtest',
+]);
 function text(v, n) {
   return typeof v === 'string' && v.trim() && v.length <= n && !/[\x00-\x1f\x7f]/.test(v);
 }
@@ -54,16 +68,36 @@ function projectCluster({ nodes, quorum }) {
   // Avoid reporting a healthy partial cluster if validation lost a node.
   return members.length === nodes.length ? { quorum, nodes: members } : null;
 }
-function extras(data) {
+function monitorDiagnostic(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { kind, status } = value;
+  const fields = Object.keys(value).length;
+  if (kind === 'http_status' && fields === 2 && Number.isInteger(status) && status >= 400 && status <= 599)
+    return { kind, status };
+  if (fields === 1 && ['timeout', 'dns', 'tls', 'refused'].includes(kind)) return { kind };
+  return undefined;
+}
+
+function extras(data, now) {
   const clusters = projectRows(data.clusters, 16, projectCluster);
   const monitors = projectRows(data.monitors, 128, (row) => {
     // Legacy feeds may omit the flag; a malformed flag cannot identify an individual check.
     if (Object.hasOwn(row, 'group') && typeof row.group !== 'boolean') return null;
     const day = interval(row.day),
       week = interval(row.week);
-    return day && week && ['up', 'down', 'unknown'].includes(row.state)
-      ? { state: row.state, day, week, ...(typeof row.group === 'boolean' ? { group: row.group } : {}) }
-      : null;
+    if (!day || !week || !['up', 'down', 'unknown'].includes(row.state)) return null;
+    const monitor = { state: row.state, day, week };
+    if (typeof row.group === 'boolean') monitor.group = row.group;
+    if (!row.group) {
+      if (monitorAliases.has(row.modelAlias)) monitor.modelAlias = row.modelAlias;
+      const { observedAt } = row;
+      if (freshObservation(observedAt, data.at, now)) {
+        monitor.observedAt = observedAt;
+        const diagnostic = row.group === false && row.state === 'down' && monitorDiagnostic(row.diagnostic);
+        if (diagnostic) monitor.diagnostic = diagnostic;
+      }
+    }
+    return monitor;
   });
   const sensors = projectRows(data.sensors, 128, ({ value, unit }) =>
     Number.isFinite(value) && text(unit, 16) ? { value, unit } : null,
@@ -112,15 +146,15 @@ function extras(data) {
 }
 function snapshot(data) {
   const now = Date.now();
+  const state = snapshotTimeState(data?.at, now);
   if (
     data?.version !== 1 ||
-    !nonnegative(data.at) ||
-    data.at > now + 30000 ||
+    state === 'invalid' ||
     !Array.isArray(data.apps) ||
     data.apps.length > 500
   )
     return empty('invalid');
-  const stale = now - data.at > 300000;
+  const stale = state === 'stale';
   const byUrl = new Map();
   for (const row of data.apps) {
     if (
@@ -170,32 +204,54 @@ function snapshot(data) {
     }
   }
   return {
-    state: stale ? 'stale' : 'fresh',
+    state,
     at: data.at,
     apps: [...byUrl.values()],
     metrics,
     disks,
-    ...(!stale ? extras(data) : {}),
+    ...(!stale ? extras(data, now) : {}),
     sources: sources.filter((s) => data.apps.some((a) => a?.source === s)),
   };
 }
-export async function discovery(directory) {
-  let file;
+const fileIdentity = ({ dev, ino, size, mtimeNs, ctimeNs }) => ({ dev, ino, size, mtimeNs, ctimeNs });
+const sameFile = (identity, stat) => Object.keys(identity).every(field => identity[field] === stat[field]);
+const snapshotPath = directory => join(directory, 'discovery.json');
+
+export function discoveryIsCurrent(directory, identity) {
+  if (!identity) return false;
   try {
-    file = await open(join(directory, 'discovery.json'), fs.O_RDONLY | fs.O_NOFOLLOW | fs.O_NONBLOCK);
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > limit) return empty('invalid');
-    const buf = Buffer.alloc(stat.size);
-    let pos = 0;
-    while (pos < buf.length) {
-      const { bytesRead } = await file.read(buf, pos, buf.length - pos, pos);
-      if (!bytesRead) return empty('invalid');
-      pos += bytesRead;
-    }
-    return snapshot(JSON.parse(buf.toString('utf8')));
-  } catch (error) {
-    return empty(error.code === 'ENOENT' ? 'missing' : 'invalid');
-  } finally {
-    await file?.close();
+    const stat = lstatSync(snapshotPath(directory), { bigint: true });
+    return stat.isFile() && sameFile(identity, stat);
+  } catch {
+    return false;
   }
+}
+
+export async function readDiscovery(directory) {
+  try {
+    const file = await open(snapshotPath(directory), fs.O_RDONLY | fs.O_NOFOLLOW | fs.O_NONBLOCK);
+    try {
+      const stat = await file.stat({ bigint: true });
+      if (!stat.isFile() || stat.size > BigInt(limit)) return { feed: empty('invalid') };
+      const identity = fileIdentity(stat);
+      const buf = Buffer.alloc(Number(stat.size));
+      let pos = 0;
+      while (pos < buf.length) {
+        const { bytesRead } = await file.read(buf, pos, buf.length - pos, pos);
+        if (!bytesRead) return { feed: empty('invalid') };
+        pos += bytesRead;
+      }
+      if (!sameFile(identity, await file.stat({ bigint: true }))) return { feed: empty('invalid') };
+      const feed = snapshot(JSON.parse(buf.toString('utf8')));
+      return feed.state === 'invalid' ? { feed } : { feed, identity };
+    } finally {
+      await file.close();
+    }
+  } catch (error) {
+    return { feed: empty(error.code === 'ENOENT' ? 'missing' : 'invalid') };
+  }
+}
+
+export async function discovery(directory) {
+  return (await readDiscovery(directory)).feed;
 }
