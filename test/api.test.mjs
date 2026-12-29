@@ -52,6 +52,12 @@ test('first boot keeps the setup code private and stable across restarts', async
   assert.ok((await f.code()) === initial);
 });
 
+async function writeAliases({ dir }, value, mode = 0o600) {
+  const path = join(dir, 'hermes-aliases.json');
+  await rm(path, { force: true });
+  await writeFile(path, JSON.stringify(value), { mode });
+}
+
 function cookieOf(res) {
   assert.equal(res.statusCode, 200);
   assert.ok(res.headers['set-cookie']);
@@ -273,18 +279,18 @@ test('attention share context never uses a raw display name or check identifier'
 test('attention share context uses only explicitly reviewed monitor aliases and matching literal volume names', async t => {
   const f = await fixture(t), cookie = cookieOf(await f.setup());
   const reviewed = ['Proxmox', 'Proxmox Backup Server', 'Plex', 'qBittorrent for Plex', 'qBittorrent',
-    'Portainer', 'Tautulli', 'Audiobookshelf', 'qBittorrent for Audiobookshelf', 'Immich',
-    'Digital Calendar Wall', 'The Burrow', 'Speedtest'];
-  const rejected = ['plex', 'Plex ', 'Plex\n', 'Pⅼex', 'DATA1', 'A private service', ['Plex']];
+    'Portainer', 'Tautulli', 'Audiobookshelf', 'qBittorrent for Audiobookshelf', 'Immich', 'Speedtest', 'Garden Lights (Shed)'];
+  const rejected = ['plex', 'Plex ', 'Plex\n', 'Pⅼex', 'media-1', 'A private service', ['Plex']];
+  await writeAliases(f, { version: 1, monitors: ['Garden Lights (Shed)'], volumes: ['media-1', 'media-2', 'media-3'] });
   const monitors = [...reviewed, ...rejected].map((modelAlias, i) => ({
     ...watchMonitor, id: `internal_${i}`, name: 'Internal display label', group: false, modelAlias,
     url: 'https://internal.example.test', description: 'Private monitor metadata',
   }));
   const disks = [
-    { ...watchDisk, id: 'DATA1', name: 'DATA1', mount: '/private/data1' },
-    { ...watchDisk, id: 'v2', name: 'DATA2' },
-    { ...watchDisk, id: 'DATA3', name: 'Private volume' },
-    { ...watchDisk, id: 'DATA7', name: 'DATA7' },
+    { ...watchDisk, id: 'media-1', name: 'media-1', mount: '/private/media1' },
+    { ...watchDisk, id: 'v2', name: 'media-2' },
+    { ...watchDisk, id: 'media-3', name: 'Private volume' },
+    { ...watchDisk, id: 'media-7', name: 'media-7' },
   ];
   await watchFeed(f, { monitors, disks });
   const saved = await watchSave(f, cookie, [...monitors.map(({ id }) => `monitor:${id}`), ...disks.map(({ id }) => `disk:${id}`)]);
@@ -300,9 +306,42 @@ test('attention share context uses only explicitly reviewed monitor aliases and 
   }
   for (const [i, { id }] of disks.entries()) {
     const { shareContext } = checks.find(c => c.key === `disk:${id}`);
-    assert.equal(shareContext.split('\n')[0], `Alert: ${i === 0 ? 'DATA1' : 'Storage volume'}`);
+    assert.equal(shareContext.split('\n')[0], `Alert: ${i === 0 ? 'media-1' : 'Storage volume'}`);
     assert.doesNotMatch(shareContext, /private/i);
   }
+});
+
+test('installation aliases come only from a private, valid operator file and are re-read', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const good = { version: 1, monitors: ['Garden Lights'], volumes: ['media-1'] };
+  await watchFeed(f, {
+    monitors: [{ ...watchMonitor, id: 'm1', group: false, modelAlias: 'Garden Lights' }],
+    disks: [{ ...watchDisk, id: 'media-1', name: 'media-1' }],
+  });
+  assert.equal((await watchSave(f, cookie, ['monitor:m1', 'disk:media-1'])).statusCode, 200);
+  const labels = async () => {
+    const { checks } = (await f.get('attention', cookie)).json();
+    return ['monitor:m1', 'disk:media-1'].map(key => checks.find(c => c.key === key).shareContext.split('\n')[0]);
+  };
+  const generic = ['Alert: Kuma monitor', 'Alert: Storage volume'];
+  const listed = ['Alert: Garden Lights', 'Alert: media-1'];
+  assert.deepEqual(await labels(), generic);
+  await writeAliases(f, good);
+  assert.deepEqual(await labels(), listed);
+  await writeAliases(f, good, 0o644);
+  assert.deepEqual(await labels(), generic);
+  for (const name of ['node.example.test', 'host:8080', '/srv/media', '@file:x', 'Two\nlines', ' Lead', 'Trail ',
+    'a_b', '<b>', '', 'x'.repeat(49), 7]) {
+    await writeAliases(f, { ...good, monitors: ['Garden Lights', name] });
+    assert.deepEqual(await labels(), generic, String(name));
+  }
+  for (const broken of [{ ...good, version: 2 }, { ...good, extra: true }, { version: 1, monitors: good.monitors },
+    { ...good, volumes: ['media 1'] }, { ...good, volumes: Array(65).fill('media-1') }, null]) {
+    await writeAliases(f, broken);
+    assert.deepEqual(await labels(), generic, JSON.stringify(broken));
+  }
+  await writeAliases(f, good);
+  assert.deepEqual(await labels(), listed);
 });
 
 test('attention projects only closed diagnostic objects from fresh, down Kuma checks', async t => {
