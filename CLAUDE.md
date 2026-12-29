@@ -27,10 +27,11 @@ node smoke.mjs http://127.0.0.1:8080 local 'My dashboard'   # against a running 
 - Python tools (3.11+, stdlib; the collector also needs `urllib3` 2.x):
   - `python3 tools/test_collector.py`
   - `python3 -B -m unittest discover -s tools -p test_hermes_handoff.py -v`
+  - `python3 -B tools/test_reconcile.py`
 - There is no lint or format script.
 - First launch creates `data/setup-code`; that single-use code enrolls the administrator. Tests create their own temporary data directories.
 
-CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, both Python suites, `npm run test:ui`, then a Docker build with `ci/smoke.sh`.
+CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, the three Python suites, `npm run test:ui`, then a Docker build with `ci/smoke.sh`.
 
 ## Architecture
 
@@ -71,7 +72,7 @@ A single-page app with no router. `main.tsx` holds the shell, auth screens and t
 - Raw display names, check IDs, URLs and provider messages must not reach the model text. Aliases come only from the reviewed list in the doc, never inferred from names.
 - Message validation exists on both sides (`validMessage` in `attention.mjs`, the worker's own checks). Keep them in step.
 
-`tools/collector.py` is the reference exporter for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
+`tools/reconcile.py` is an optional pull-based updater for a Portainer-managed installation; its contract is in `docs/DELIVERY.md`. `tools/collector.py` is the reference exporter for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
 
 ## Container and delivery
 
