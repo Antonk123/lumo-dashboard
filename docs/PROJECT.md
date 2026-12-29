@@ -15,7 +15,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 ## Branch experiment
 
-The [Rust prototype](../rust/README.md) runs the existing React build against a separate, single-user SQLite server. Its benchmark and Dockerfile are local experiments only. The supported runtime and delivery path still use Node.
+The [Rust backend](../rust/README.md) serves the same React client with Axum, uses the existing SQLite schema and reads and writes Lumo backups. Test the branch with `bash rust/check.sh` and compare the two Docker images with `bash rust/compare.sh`. The published release path still uses Node.
 
 ## Open work
 

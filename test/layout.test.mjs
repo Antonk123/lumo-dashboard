@@ -5,8 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import Fastify from 'fastify';
-import { registerApi } from '../api.mjs';
+import { startApi } from './backend.mjs';
 
 const entry = (id) => ({
   id,
@@ -29,8 +28,7 @@ async function fixture(t) {
   let app;
   const restart = async () => {
     await app?.close();
-    app = Fastify();
-    await registerApi(app, dir);
+    app = await startApi(dir);
   };
   t.after(async () => {
     await app?.close();

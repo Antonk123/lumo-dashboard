@@ -16,12 +16,14 @@ LUMO_LABEL='Replacement' docker compose up --wait --wait-timeout 90 --force-recr
 node smoke.mjs http://127.0.0.1:3187 "$GITHUB_SHA" 'Delivery test'
 node ci/first-run.mjs http://127.0.0.1:3187 login
 # Lose the volume, then bring the account and settings back from the backup file alone.
-docker compose exec -T lumo node backup.mjs create > "$backup"
-docker compose exec -T lumo node backup.mjs verify < "$backup"
+backup_command=(node backup.mjs)
+if docker compose exec -T lumo test -x /lumo; then backup_command=(/lumo backup); fi
+docker compose exec -T lumo "${backup_command[@]}" create > "$backup"
+docker compose exec -T lumo "${backup_command[@]}" verify < "$backup"
 docker compose down -v
 LUMO_LABEL='Empty volume' docker compose up --wait --wait-timeout 90 --no-build
 node smoke.mjs http://127.0.0.1:3187 "$GITHUB_SHA" 'Empty volume'
-docker compose exec -T lumo node backup.mjs restore < "$backup"
+docker compose exec -T lumo "${backup_command[@]}" restore < "$backup"
 LUMO_LABEL='Empty volume' docker compose up --wait --wait-timeout 90 --force-recreate --no-build
 node smoke.mjs http://127.0.0.1:3187 "$GITHUB_SHA" 'Delivery test'
 node ci/first-run.mjs http://127.0.0.1:3187 login

@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 const service = (name, host, source, category = 'Tools') => ({
   name,
@@ -33,7 +32,7 @@ async function fixture(t, apps = [plex, queue], { clock = false } = {}) {
   t.after(async () => {
     try {
       await context?.close();
-      if (server?.listening) await new Promise((resolve) => server.close(resolve));
+      await server?.close();
     } finally {
       await rm(data, { recursive: true, force: true });
     }
@@ -41,10 +40,8 @@ async function fixture(t, apps = [plex, queue], { clock = false } = {}) {
   const feed = (apps) =>
     writeFile(join(data, 'discovery.json'), JSON.stringify({ version: 1, at: Date.now(), apps }));
   await feed(apps);
-  server = await createApp(data, 'd'.repeat(40));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  server = await startServer(data, 'd'.repeat(40));
+  const origin = server.url;
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   await context.route('**/*', (route) =>
     new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),

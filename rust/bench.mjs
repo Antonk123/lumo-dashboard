@@ -42,12 +42,10 @@ for (let i = 0; ; i++) {
 if (process.argv[3] === 'seed') {
   assert.equal((await request('/api/session')).data.needsSetup, true);
   await request(path, 401);
-  if (backend === 'node') {
-    cookie = (await post('setup', { code, username: 'operator', password: randomBytes(24).toString('hex') })).cookie;
-    await post('users', member, 201);
-  } else {
-    cookie = (await post('setup', { ...member, code })).cookie;
-  }
+  cookie = (await post('setup', { code, username: 'operator', password: randomBytes(24).toString('hex') })).cookie;
+  await post('users', member, 201);
+  await request('/api/discovery');
+  await request('/api/attention');
   assert.equal((await post('logout', {})).data.user, null);
   await request(path, 401);
   process.exit(0);
@@ -59,6 +57,8 @@ const login = await post('login', member);
 const loginMs = performance.now() - start;
 cookie = login.cookie;
 assert.deepEqual(login.data.user, { username: member.username, role: 'user' });
+await request('/api/discovery', 403);
+await request('/api/attention', 403);
 const initial = await request(path);
 const apps = Array.from({ length: 64 }, (_, n) => ({
   id: 'app-' + n, name: 'App ' + n, url: 'https://app-' + n + '.example.test/',

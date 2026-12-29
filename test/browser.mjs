@@ -3,15 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 // A fresh local test installation only. No human credentials or live URLs.
 const data = await mkdtemp(join(tmpdir(), 'lumo-browser-'));
-const server = await createApp(data, 'e'.repeat(40));
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
+const server = await startServer(data, 'e'.repeat(40));
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
@@ -20,7 +17,7 @@ try {
   p.setDefaultTimeout(4500);
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.name));
-  const home = `http://127.0.0.1:${server.address().port}/`;
+  const home = `${server.url}/`;
   const shot = async (name) => {
     await p.evaluate(() => document.fonts.ready);
     if (process.env.SHOTS) await p.screenshot({ path: join(process.env.SHOTS, name + '.png') });
@@ -372,6 +369,6 @@ try {
   throw error;
 } finally {
   await browser?.close();
-  server.close();
+  await server.close();
   await rm(data, { recursive: true, force: true });
 }

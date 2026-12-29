@@ -1,60 +1,48 @@
-# Lumo Rust experiment
+# Lumo with Rust
 
-This branch tests the cost of serving one standard user's dashboard with Rust, Axum and SQLite. The Rust executable embeds the exact React build from the Node image. No Rust toolchain is needed on the host. The original Dockerfile, client, server and deployment workflow stay unchanged.
+The Rust server on this branch serves the existing React application. It runs Axum, bundled SQLite and the backup CLI in one executable. The client still builds with Node. The runtime image has no Node or npm dependency. The Python collector, updater and Hermes worker remain separate processes.
 
-## Run locally
+## Try it locally
 
-From the repository root with Docker running, Bash, Git and OpenSSL installed:
-
-```sh
-bash rust/compare.sh
-```
-
-This builds two local images, runs the Rust unit tests and performs three rounds. For the five-round measurement below use `ROUNDS=5 bash rust/compare.sh`. With both images already built, `SKIP_BUILD=1 bash rust/compare.sh` repeats the test without rebuilding. Only use this option with a matching pair. The script removes its containers and anonymous volumes after each run. It leaves `lumo:bench-node` and `lumo:bench-rust` for retries.
-
-To try the same React UI after a build, start a disposable local instance:
+Run from the repository root with Docker and Compose. Use a disposable project name so the experiment has its own volume.
 
 ```sh
-docker run --rm -d --name lumo-rust-preview --read-only -v /lab \
-  -p 127.0.0.1:18080:8080 lumo:bench-rust
+docker build -f rust/Dockerfile --build-arg REVISION="$(git rev-parse --short HEAD)" -t lumo:bench-rust .
+export LUMO_IMAGE=lumo:bench-rust LUMO_PORT=18080 COMPOSE_PROJECT_NAME=lumo-rust-preview
+docker compose up -d --wait
 ```
 
-Open [the preview](http://127.0.0.1:18080/). The unchanged setup screen says “administrator” but this experiment creates **one standard user**. Use a throwaway password. The single-use setup code lives in `/lab/setup-code` inside the container. On macOS, copy it directly to the clipboard with `docker exec lumo-rust-preview cat /lab/setup-code | pbcopy`. Stop with `docker stop lumo-rust-preview` to discard the preview and its anonymous volume.
+Open [the local dashboard](http://127.0.0.1:18080/). Enroll the first administrator with the single-use code in `/app/data/setup-code`. On macOS, copy it privately with `docker compose exec -T lumo cat /app/data/setup-code | pbcopy`. Stop with `docker compose down` in the same shell. The named volume survives that command.
 
-Use only disposable data. Keep the port on loopback. Never mount an existing Lumo data volume. This build uses its own `prototype.sqlite`, cookie and session table. It cannot replace a deployed image.
+Use a separate test installation and synthetic data for comparisons. Back up any existing installation before trying a different image. The published Node images and the root Dockerfile remain the reference.
 
-## Measured results
+## Runtime contract
 
-Local Docker on Linux arm64, Node 26.15.1 at `525b3ca`, Rust 1.101.0 release build, Alpine 3.25.1. Each value is the median of [five runs per server](results.csv), with the order alternating each round.
+- `/lumo` serves the embedded client. `DATA_DIR`, `LUMO_LABEL`, `HOST`, `PORT` and `REVISION` control startup. The container runs as UID 1000, with only `/app/data` writable under Compose.
+- The SQLite schema, scrypt settings, cookie, session lifetime and setup file follow the Node version. Admin and standard accounts have separate dashboards. Writes update legacy widgets, integration layouts and layout 3 in one transaction. Follow the [rollback instructions](../docs/DELIVERY.md).
+- [Discovery](../docs/DISCOVERY.md), [Watchlist](../docs/WIDGETS.md) and [Ask Hermes](../docs/HERMES-HANDOFF.md) use the existing file formats and ownership rules. The ephemeral Hermes preview key changes on restart. Refresh the preview before submitting again.
+- For [backup and recovery](../docs/BACKUP.md), replace `node backup.mjs` with `/lumo backup` in the container commands. Commands are `create`, `verify` and `restore`. Keep backups private. Restore stages data for the next start. A restore invalidates sign-ins.
 
-| Measurement | Node | Rust |
-| --- | ---: | ---: |
-| Local Docker image size, decimal MB | 277.0 | 24.0 |
-| Server RSS after restart and health check, MiB | 90.59 | 3.57 |
-| Server RSS after warm-up, MiB | 98.81 | 3.82 |
-| Peak server RSS including login, MiB | 122.50 | 35.49 |
-| Login, ms | 273 | 265 |
-| Dashboard GET p50, ms | 0.304 | 0.178 |
-| Dashboard GET p95, ms | 0.778 | 0.553 |
-| Dashboard GET per second, 8 clients | 3,217 | 8,406 |
-| Server CPU ms per 1,000 concurrent reads | 227 | 97 |
-| Dashboard PUT p50, ms | 6.27 | 5.20 |
+## Verify the port
 
-The Rust binary including UI assets was 6.11 MB. Image size comes from Docker's local `.Size` field, which depends on the image store and does not measure network transfer. RSS and the high-water mark are Linux process measurements from `/proc/1/status`. They exclude the load generator and Docker VM. Password verification uses the same scrypt cost parameters on both servers. Budget for peak memory, including authentication.
+```sh
+bash rust/check.sh
+```
 
-## What the benchmark covers
+The check builds the release executable and runs its Rust tests. A disposable Node container then drives the existing tests against a real Rust listener with `LUMO_RUST_BIN=/lumo`. Three Node-only tests that mock the JavaScript clock or file handles are skipped in this mode. Rust unit tests cover freshness at 300,000 and 300,001 ms and snapshot replacement before publication. The normal `npm run check` continues to run the complete original suite against Node. The browser stage runs the project's Chromium suite. Its standalone Attention component test uses a mock API on both backends.
 
-[compare.sh](compare.sh) gives each server a new anonymous volume, an isolated network namespace and a read-only root. The [driver](bench.mjs) runs in a separate container on the same loopback interface and reads the server's process counters. It creates a standard user, verifies logout and restarts the server before measuring. It checks login, disk metrics, dashboard persistence, malformed favorites and stale ETags.
+[Cross-runtime tests](parity.mjs) exercise both directions on disposable data. They compare session continuity, role, layout projections and ETags, labels, telemetry, watchlists and backup round trips. The backup tests also resume an interrupted Node restore in Rust. No test sends a real Hermes request.
 
-Each user has 64 fictional apps, eight favorites, eight groups and three cards. After 500 warm-up reads, the client times 1,000 sequential authenticated GETs and drains each response. Eight concurrent loops then make 10,000 GETs total. CPU is the change in server user and system ticks during those reads. Finally, 100 sequential saves alternate the theme using the previous ETag. Measurements exclude browser rendering, asset downloads, proxies and real telemetry. They are local observations rather than capacity guarantees.
+For native development on Unix, first run `npm ci --ignore-scripts && npm run build` at the repository root. Then run `LUMO_DIST="$PWD/dist" cargo test --locked --manifest-path rust/Cargo.toml`. Rebuild the executable after changing assets. The Docker build invalidates the embedded client when the frontend changes.
 
-## Interpretation and boundaries
+## Compare
 
-The lower memory footprint is the strongest result. The median read saves about 0.13 ms. A user is unlikely to notice that alone. The p95 varied across runs, and the same client can limit both throughput measurements.
+```sh
+ROUNDS=5 bash rust/compare.sh
+```
 
-There are two reasons to avoid attributing the entire difference to Rust:
+Docker, Bash, Git and OpenSSL are required. The script builds both images, alternates the order each round and removes all its test containers and anonymous volumes. It leaves `lumo:bench-node` and `lumo:bench-rust` available for retries with `SKIP_BUILD=1`. The two builds must come from the same checkout.
 
-- The Rust server validates a standard user's layout 3 on write, stores one normalized JSON document and hashes and serves that document on read. Node reconstructs the dashboard from multiple tables and maintains older layouts for rollback.
-- This is a smaller application. It has one account, a single serialized database connection and a shared login throttle. It supports sessions, apps, favorites, groups, themes, base widgets and disk metrics. It omits admin accounts, integration widgets, the discovery feed, Watchlist, Hermes, backup and restore, and legacy clients. It has no production migration path.
+Both servers start with a new volume, create an administrator and a standard member, and restart before login. The [driver](bench.mjs) uses a separate container on the server's loopback interface. The standard member has 64 fictional apps, eight favorites, eight groups and three cards. After 500 warm-up reads, the driver times 1,000 sequential authenticated GETs and drains each response. Eight concurrent loops then make 10,000 GETs total. Finally 100 sequential PUTs alternate the theme using the previous ETag.
 
-For a closer comparison, implement the existing layout reconciliation and rollback contract in Rust or measure the same single-document design in Node. Keep the current database isolated until compatibility has been proven.
+RSS and peak RSS are Linux process measurements from `/proc/1/status`. They exclude the load generator and Docker VM. CPU is the change in user and system ticks in `/proc/1/stat` during concurrent reads. Docker's local `.Size` field depends on the image store and does not measure network transfer. The workload excludes asset downloads, browser rendering, proxies and live provider traffic. The original single-user [prototype measurements](prototype-results.csv) are kept separately.

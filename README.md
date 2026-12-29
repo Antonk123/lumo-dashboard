@@ -1,5 +1,7 @@
 # Lumo
 
+This branch also includes a [Rust backend and local comparison](rust/README.md) for the same React client. The installation instructions below use the published Node image.
+
 A development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Organize saved shortcuts with **New group**. Favorites and search still reach grouped apps directly. In **Widgets**, add cards from the library, configure each instance, then save. Storage reports free space on the data filesystem and on volumes explicitly published by an operator. See [Widgets and telemetry](docs/WIDGETS.md). The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
 
 Use **Settings** for the editable parts of your workspace: apps and groups, favorites, Widget Studio, theme, sources and account. The owner can also edit Watchlist there. Shortcut edits affect only Lumo; source status is read-only and provider access is managed outside the web container. Existing shortcuts to the individual editors still work from Home.

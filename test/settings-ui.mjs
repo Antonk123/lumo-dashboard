@@ -3,18 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 const data = await mkdtemp(join(tmpdir(), 'lumo-settings-'));
-const server = await createApp(data, 'e'.repeat(40));
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
+const server = await startServer(data, 'e'.repeat(40));
 let browser;
 try {
   const mode = process.argv[2];
-  const home = `http://127.0.0.1:${server.address().port}/`;
+  const home = `${server.url}/`;
   const pw = randomBytes(22).toString('hex');
   const feedPath = join(data, 'discovery.json');
   const writeFeed = (stats = {}, at = Date.now()) =>
@@ -255,6 +252,6 @@ try {
     : 'PASS Settings responsive routes, real saved apps/groups/favorite/theme, shared editors, watchlist retry/cancellation, sources and role boundaries');
 } finally {
   await browser?.close();
-  await new Promise((resolve) => server.close(resolve));
+  await server.close();
   await rm(data, { recursive: true, force: true });
 }

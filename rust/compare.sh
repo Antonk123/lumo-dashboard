@@ -7,7 +7,7 @@ node_image=${NODE_IMAGE:-lumo:bench-node}
 rust_image=${RUST_IMAGE:-lumo:bench-rust}
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
   docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$node_image" .
-  docker build --build-arg WEB_IMAGE="$node_image" -t "$rust_image" rust
+  docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -f rust/Dockerfile -t "$rust_image" .
 fi
 id=
 cleanup() {
@@ -31,7 +31,7 @@ measure() {
     --network "container:$id" --pid "container:$id" --no-healthcheck \
     -v "$PWD/rust/bench.mjs:/bench.mjs:ro" "$node_image" node /bench.mjs "$name")
   { printf '%s\n' "$password"; docker exec "$id" cat "$data/setup-code"; } | "${driver[@]}" seed
-  # Different setup flows should not affect the timed login or the heap.
+  # Keep enrollment outside the measured process.
   docker restart -t 1 "$id" >/dev/null
   printf '%s\n' "$password" | "${driver[@]}" measure
   cleanup
@@ -39,6 +39,6 @@ measure() {
 for ((round=1; round<=${ROUNDS:-3}; round++)); do
   echo "Round $round"
   if ((round % 2)); then measure node "$node_image" /app/data; fi
-  measure rust "$rust_image" /lab
+  measure rust "$rust_image" /app/data
   if ((round % 2 == 0)); then measure node "$node_image" /app/data; fi
 done

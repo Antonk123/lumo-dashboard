@@ -1,13 +1,12 @@
 // Run after npm run build: CHROMIUM=/usr/bin/chromium node test/widget-regression.mjs
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 const data = await mkdtemp(join(tmpdir(), 'lumo-widget-regression-'));
 const feedPath = join(data, 'discovery.json');
@@ -60,10 +59,8 @@ async function reload(state) {
 
 before(async () => {
   await feed(fresh);
-  server = await createApp(data, 'a'.repeat(40));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  home = `http://127.0.0.1:${server.address().port}/`;
+  server = await startServer(data, 'a'.repeat(40));
+  home = `${server.url}/`;
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
   context = await browser.newContext({ viewport: desktop, serviceWorkers: 'block' });
   await context.route('**/*', (route) => {
@@ -111,7 +108,7 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  if (server?.listening) await new Promise((resolve) => server.close(resolve));
+  await server?.close();
   await rm(data, { force: true, recursive: true });
   assert.deepEqual(errors, [], 'uncaught browser or console errors');
   assert.deepEqual(external, [], 'requests outside the disposable app');
