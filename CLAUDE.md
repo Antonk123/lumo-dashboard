@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lumo is a self-hosted dashboard (app launcher plus selected homelab telemetry). React 19 + TypeScript client, Fastify 5 server, SQLite through Node's built-in `node:sqlite`. The UI is English. The repository is public; the GHCR package is private during development and there is no stable release.
 
+Read `docs/PROJECT.md` first for the current state and open work, and update it when a change alters either.
+
 ## Commands
 
 Node 22.18+ or 24. No Docker, VPN or registry login is needed for app development.
@@ -25,10 +27,11 @@ node smoke.mjs http://127.0.0.1:8080 local 'My dashboard'   # against a running 
 - Python tools (3.11+, stdlib; the collector also needs `urllib3` 2.x):
   - `python3 tools/test_collector.py`
   - `python3 -B -m unittest discover -s tools -p test_hermes_handoff.py -v`
+  - `python3 -B tools/test_reconcile.py`
 - There is no lint or format script.
 - First launch creates `data/setup-code`; that single-use code enrolls the administrator. Tests create their own temporary data directories.
 
-CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, both Python suites, `npm run test:ui`, then a Docker build with `ci/smoke.sh`.
+CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, the three Python suites, `npm run test:ui`, then a Docker build with `ci/smoke.sh`.
 
 ## Architecture
 
@@ -69,7 +72,7 @@ A single-page app with no router. `main.tsx` holds the shell, auth screens and t
 - Raw display names, check IDs, URLs and provider messages must not reach the model text. Aliases come only from the built-in product names and the operator's private `hermes-aliases.json`, never inferred from names. Never add installation-specific names to code, tests or docs.
 - Message validation exists on both sides (`validMessage` in `attention.mjs`, the worker's own checks). Keep them in step.
 
-`tools/collector.py` is the reference exporter for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
+`tools/reconcile.py` is an optional pull-based updater for a Portainer-managed installation; its contract is in `docs/DELIVERY.md`. `tools/collector.py` is the reference exporter for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
 
 ## Container and delivery
 
@@ -78,5 +81,6 @@ A single-page app with no router. `main.tsx` holds the shell, auth screens and t
 - The container runs with a read-only root filesystem; only `/app/data` is writable.
 - Branch flow: work goes to `dev` through a pull request, and `dev` reaches `main` through a pull request once the development build is accepted. `main` is protected (pull request, passing `check`, branch up to date).
 - A push to `dev` or `main` builds and publishes a multi-arch image and verifies it by digest. `dev` then moves the `edge` tag, `main` moves `latest`. Installations may follow a tag automatically, and any merge, including a docs-only one, produces a new digest. Treat every merge to either branch as a delivery, not a routine push.
+- Development must not depend on any particular machine or home server: everything needed to build, test and release is in this repository and on GitHub-hosted runners. `.devcontainer/` gives a ready cloud workspace. `CONTRIBUTING.md` has the contributor-facing version of these rules.
 - Actions are pinned by commit SHA. The repository holds no home credentials, deploy hooks or self-hosted runners; keep it that way.
 - The repository is public, and so are its Actions logs and pull request text. Keep examples fictional (`example.test`). Real hostnames, addresses, operator configuration and credentials do not belong in code, tests, docs, commit messages or PR text. Secret scanning with push protection is enabled on GitHub.

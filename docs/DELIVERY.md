@@ -8,3 +8,40 @@
 - Keep port 3187 on localhost. Publish only behind private HTTPS with a matching Host and Origin; see the setup instructions in the README. No production deployment is implied.
 - v0.4 adds a separate watchlist file and an optional operator-managed Hermes spool in the existing data volume. No schema migration is required. Stop the optional worker before rollback, retain the volume and close old tabs. Older images ignore the watchlist and spool; never restore the whole volume just to change images.
 - Watchlist rollback to v0.4: its server ignores `If-Match`, so an editor left open across the rollback can overwrite a newer selection. Discard open drafts before switching images. After rollback, navigate away and reload Lumo before reopening the watchlist; do not save from a tab that was open during the switch.
+
+## Automatic updates for a Portainer stack
+
+`tools/reconcile.py` is an optional pull-based updater for an installation that runs Lumo as a Portainer stack. Nothing in this repository calls it. Keep a reviewed copy on a host you trust and run it from a timer; it needs Python 3.11+ and `requests`. Do not schedule code pulled straight from a branch.
+
+Each run follows one tag. It accepts an image only if it comes from this repository's Delivery workflow on an allowed branch, has a higher run number than the installed one, and the tag and `sha-<revision>` resolve to the same digest. It then replaces the stack with that exact digest and the fixed Compose shape from this repository, waits for the container to be healthy, and returns to the previous digest if it is not. A write whose outcome is unknown stays `pending` in the state file and is never sent twice; resolve it by hand instead of deleting the state.
+
+```json
+{
+  "api": "https://portainer.example.test/api",
+  "endpoint": 1,
+  "engine": "DOCKER-ENGINE-ID-FROM-DOCKER-INFO",
+  "registry": 1,
+  "repo": "ghcr.io/antonk123/lumo-dashboard",
+  "source": "https://github.com/Antonk123/lumo-dashboard",
+  "stack": 7,
+  "name": "lumo",
+  "port": 3187,
+  "label": "My dashboard",
+  "tag": "latest",
+  "refs": ["refs/heads/main"],
+  "state": "/protected/lumo-state",
+  "keyFile": "/protected/portainer.env",
+  "keyName": "PORTAINER_API_KEY"
+}
+```
+
+- Create the stack once with the Compose text the updater expects, then write `{"active": "sha256:..."}` with the installed digest to `state.json` in the state directory. The directory must be private to the account that runs the timer.
+- `keyFile` holds one `NAME=value` line with a Portainer API key. Use a key limited to that environment. The configuration, key and state never belong in version control.
+- A development installation follows `"tag": "edge"` with `"refs": ["refs/heads/dev"]`. Use a separate stack, port, volume and state directory for each installation.
+- A file named `paused` in the state directory skips runs. `last.json` holds the latest outcome and `last-deployment.json` the latest replacement.
+
+```sh
+python3 tools/test_reconcile.py
+python3 -I -B /reviewed/reconcile.py /protected/lumo.json
+```
+
