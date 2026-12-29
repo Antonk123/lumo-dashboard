@@ -62,6 +62,24 @@ class HandoffTest(unittest.TestCase):
         self.assertEqual(self.result(), {'version': 1, 'id': self.request_id, 'state': 'completed',
                                          'answer': self.runner.return_value})
 
+    def test_multiline_clock_reply_is_published_without_running_twice(self):
+        request = self.text_request('Why is the check down?')
+        self.write('request.json', request)
+        self.runner.return_value = 'Kontrollen misslyckades kl. 01:23.\n\nKontrollera runt 01:23:41.'
+        self.assertEqual(self.poll(legacy=False), 'completed')
+        self.assertEqual(self.result()['answer'], 'Kontrollen misslyckades kl. 01 h 23 min. Kontrollera runt 01 h 23 min 41 s.')
+        self.assertEqual(self.poll(legacy=False), 'already-result')
+        self.runner.assert_called_once_with(request['message'])
+
+    def test_clock_exception_does_not_allow_endpoints_or_control_characters(self):
+        from hermes_handoff import _answer
+        for unsafe in ('server:443', '127.0.0.1:23', 'node.example:23', '01:23', 'kl. node.example:23',
+                       '123:45', '25:01', '01:59:60',
+                       '01:23::40', '01:23.local', 'host-01:23', 'https://host.invalid', 'x\x00y',
+                       'x\u202ey', 'x\u2028y', 'password: 01:23'):
+            with self.subTest(unsafe=unsafe):
+                self.assertIsNone(_answer('Check at 01:23. ' + unsafe))
+
     def test_composed_message_validation_is_fail_closed(self):
         for values in (dict(message=None), dict(message=' \t\n\u00a0'), dict(message='🔧'*150+'x'),
                        dict(message='test\x00'), dict(message='test\x1b'), dict(message='test\r'),
