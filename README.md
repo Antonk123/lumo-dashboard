@@ -24,19 +24,28 @@ Use the single-use code in `data/setup-code` from the server console to create t
 
 For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in is only for direct local development. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Instance sign-in throttling is shared behind a proxy. Dashboard edits from current clients use If-Match: reload after a conflict. Avoid editing from old tabs; legacy saves still replace the complete document.
 
-## Install an approved build
+## Install
 
-Use Docker Compose with the included `compose.yaml`. Stable builds come from `main` and are tagged `latest`; `edge` follows the `dev` branch and can break. Use the **verified digest** from a successful Delivery run on `main`. Until the GHCR package is public, sign in with read-only package access on the target first. No on-host build or CI callback to the target is needed.
+You need Docker with Compose. Download [`compose.yaml`](compose.yaml) into an empty directory and start it:
+
+```sh
+docker compose up -d --wait
+curl -fsS http://127.0.0.1:3187/healthz
+docker compose exec lumo cat /app/data/setup-code
+```
+
+Open `http://127.0.0.1:3187` on the same host and create the administrator with the setup code. For access from other devices, put an HTTPS reverse proxy in front as described under First launch. Lumo is meant for a private network; do not expose it to the internet.
+
+The image is `ghcr.io/antonk123/lumo-dashboard`. `latest` follows `main` and is the build to install. `edge` follows `dev` and can break. If `docker compose pull` is refused, the package is still private; ask for access in an issue.
+
+To upgrade, run `docker compose pull && docker compose up -d --wait`. To pin a version, set `LUMO_IMAGE` to the verified digest from a successful Delivery run on `main`:
 
 ```sh
 export LUMO_IMAGE=ghcr.io/antonk123/lumo-dashboard@sha256:REPLACE_WITH_APPROVED_DIGEST
-docker compose pull
-docker compose up --wait --no-build
-curl -fsS http://127.0.0.1:3187/healthz
 ```
 
-Keep the same Compose project name and volume. `LUMO_LABEL` seeds the display name only when `settings.json` does not exist. Do not store sensitive data in this value. Never delete the volume during upgrade. See [Delivery](docs/DELIVERY.md) before any deployment.
+Keep the same Compose project name and volume. `LUMO_LABEL` seeds the display name only when `settings.json` does not exist. Do not store sensitive data in this value. Never delete the volume during upgrade. See [Delivery](docs/DELIVERY.md) for the upgrade and rollback contract.
 
 ## Feedback and license
 
-Lumo is under development. Open an issue for bugs, questions and ideas; do not include hostnames, addresses, tokens or screenshots of private dashboards. Released under the [MIT License](LICENSE).
+Lumo is under development. Open an issue for bugs, questions and ideas; do not include hostnames, addresses, tokens or screenshots of private dashboards. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on the code and [SECURITY.md](SECURITY.md) to report a vulnerability. Released under the [MIT License](LICENSE).
