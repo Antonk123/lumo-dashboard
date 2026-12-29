@@ -13,6 +13,10 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - The dashboard requests its first metrics and discovery snapshot even when opened in a background tab. Periodic refresh resumes when visible.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
+## Branch experiment
+
+The [Rust prototype](../rust/README.md) runs the existing React build against a separate, single-user SQLite server. Its benchmark and Dockerfile are local experiments only. The supported runtime and delivery path still use Node.
+
 ## Open work
 
 Track new items as GitHub issues and link them here while they are the current focus.
