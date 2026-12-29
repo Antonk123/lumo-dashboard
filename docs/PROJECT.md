@@ -9,7 +9,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 ## Where things stand
 
 - Version `0.5.0-dev.3`. There is no numbered stable release yet; `latest` is the newest accepted build.
-- Shipped: accounts and per-user dashboards, groups, favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a Watchlist, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.
+- Shipped: accounts and per-user dashboards, groups, searchable and reorderable favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a [Watchlist](WIDGETS.md#needs-attention) that can follow Kuma monitor deletions, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
 ## Open work

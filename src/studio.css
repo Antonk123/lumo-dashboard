@@ -146,9 +146,7 @@
 .studio .ws-drives b {
   display: block;
   margin-bottom: 2px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 .studio .ws-drives > div {
   --space-color: var(--focus);

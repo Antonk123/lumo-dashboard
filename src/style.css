@@ -301,8 +301,14 @@ section .between {
 }
 .dock a > span:last-child,
 article b,
-article small,
 .result b {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.dock a > span:last-child {
+  text-align: center;
+}
+article small {
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -430,7 +436,7 @@ article small {
 }
 article button {
   color: var(--muted);
-  width: 38px;
+  width: 44px;
   padding: 0;
 }
 article button svg {
@@ -629,6 +635,57 @@ dialog::backdrop {
   overflow-y: auto;
   gap: 13px;
 }
+.sheet.list-sheet {
+  height: min(660px, 100%);
+  width: min(520px, 100%);
+  overflow: hidden;
+  gap: 10px;
+}
+.list-sheet > :not(.sheet-results) {
+  flex: none;
+}
+.list-sheet > p {
+  font-size: 14px;
+}
+.sheet-results {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 5px;
+  margin: 0 -5px;
+}
+.sheet-results .result {
+  padding: 6px 8px;
+  border-radius: 12px;
+}
+.favorite-row {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-bottom: 5px;
+}
+.favorite-row .result {
+  min-width: 0;
+}
+.favorite-row .bare {
+  flex: none;
+}
+.pin-number {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 440px) {
+  .favorite-row .result[aria-pressed=true] .symbol {
+    display: none;
+  }
+}
+@media (max-height: 440px) {
+  .sheet.list-sheet {
+    gap: 4px;
+    padding-block: 4px;
+  }
+}
 .sheet p {
   overflow-wrap: anywhere;
 }
@@ -702,8 +759,8 @@ dialog::backdrop {
     linear-gradient(180deg, #1015254d, transparent 36%, var(--bg) 88%), url(/archipelago.webp);
 }
 @media (hover: hover) {
-  button:hover:not(:disabled):not(.primary),
-  .result:hover {
+  button:hover:not(:disabled, .primary, .chosen, [aria-pressed=true]),
+  a.result:hover {
     background-color: var(--tint);
   }
   .primary:hover {
@@ -818,7 +875,7 @@ dialog::backdrop {
     gap: 9px;
   }
   .filters button {
-    min-height: 38px;
+    min-height: 44px;
     font-size: 13px;
   }
   .filters {
@@ -913,7 +970,7 @@ dialog::backdrop {
   .picker button {
     padding: 1px;
   }
-  .sheet .result,
+  .sheet > .result,
   .sheet .wrow {
     flex-shrink: 0;
   }

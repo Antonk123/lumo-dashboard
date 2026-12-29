@@ -136,6 +136,7 @@ function FreeSpace({ readings }: { readings: Readings }) {
       {readings.map(({ id, label, percent, low, free }) => (
         <div key={id} className={low ? 'ws-low' : ''}>
           <b>{label}</b>
+          {low && <small>Low space · </small>}
           {percent === null || free == null ? (
             <small>Unavailable</small>
           ) : (
