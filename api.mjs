@@ -158,7 +158,8 @@ export async function registerApi(app, directory, metrics) {
   const path = join(directory, 'lumo.sqlite');
   writeFileSync(path, '', { flag: 'a', mode: 0o600 });
   chmodSync(path, 0o600);
-  const db = new DatabaseSync(path);
+  // Wait briefly instead of failing a save while a backup reads the database.
+  const db = new DatabaseSync(path, { timeout: 5000 });
   app.addHook('onClose', async () => db.close());
   const codePath = join(directory, 'setup-code');
   const needsSetup = initialize(db, codePath);

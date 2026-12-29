@@ -1,5 +1,6 @@
 import Fastify from 'fastify';
 import { registerApi } from './api.mjs';
+import { applyRestore, validSettings } from './backup.mjs';
 import { readdir, statfs } from 'node:fs/promises';
 import { extname } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -22,13 +23,17 @@ async function settings(dir, label) {
     if (e.code !== 'EEXIST') throw e;
   }
   const data = JSON.parse(await readFile(file, 'utf8'));
-  if (typeof data?.label !== 'string' || !data.label.trim() || data.label.length > 80) {
+  if (!validSettings(data)) {
     throw new Error('Invalid display label; existing data left untouched');
   }
   return data;
 }
 
 export async function createApp(directory, revision, initialLabel = 'My dashboard') {
+  // Before anything opens the database or seeds a file.
+  const restored = applyRestore(directory);
+  if (restored)
+    console.log(`Restored the backup from ${restored.createdAt}. The replaced data is in ${restored.previous}.`);
   const { label } = await settings(directory, initialLabel);
   const root = new URL('./dist/', import.meta.url);
   const html = (await asset('./dist/index.html')).replace(
