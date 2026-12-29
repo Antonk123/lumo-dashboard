@@ -22,8 +22,16 @@ The consumer rejects malformed or oversized spool documents, extra fields, dupli
 
 Lumo sends **the visible alert preview and the submitted question** as one model user message, including when you type your own question. The preview contains the source, state, a reviewed or generic label, and a checked time when available. Lumo never adds raw display names, check keys, ID hashes, links, provider messages, or raw summaries to the model text. Storage and backup context can include a typed free-space percentage or backup counts without guessing a cause.
 
-- Kuma uses `Kuma monitor` unless the operator provides an exact reviewed `modelAlias`: `Proxmox`, `Proxmox Backup Server`, `Plex`, `qBittorrent for Plex`, `qBittorrent`, `Portainer`, `Tautulli`, `Audiobookshelf`, `qBittorrent for Audiobookshelf`, `Immich`, `Digital Calendar Wall`, `The Burrow`, or `Speedtest`. Lumo does not infer aliases from display names.
-- Storage uses `Storage volume` unless its ID and name both exactly match the same reviewed literal, `DATA1` through `DATA6`. Backups always use `Backup jobs`.
+- Kuma uses `Kuma monitor` unless the operator provides an exact reviewed `modelAlias`: `Proxmox`, `Proxmox Backup Server`, `Plex`, `qBittorrent for Plex`, `qBittorrent`, `Portainer`, `Tautulli`, `Audiobookshelf`, `qBittorrent for Audiobookshelf`, `Immich`, `Speedtest`, or a monitor name from the private alias file below. Lumo does not infer aliases from display names.
+- Storage uses `Storage volume` unless its ID and name both exactly match the same volume name in the private alias file. Backups always use `Backup jobs`.
+
+Names that belong to one installation are never built into Lumo. To use them, place `hermes-aliases.json` in the data directory, owned by the app user with mode `0600`:
+
+```json
+{"version":1,"monitors":["Garden Lights"],"volumes":["media-1"]}
+```
+
+All three fields are required. Each list holds at most 64 names; use an empty list for none. Monitor names have up to 48 letters, digits, spaces, parentheses or hyphens, starting with a letter or digit and ending with one or a closing parenthesis. Volume names have up to 32 ASCII letters, digits, underscores or hyphens. Everything listed can be sent to the model provider, so review each name first. Listing a monitor name only permits it: the feed must still supply it as `modelAlias`. A missing, unreadable, non-private or malformed file adds no names, and those checks use the generic labels. Lumo reads the file again on each request, so no restart is needed; refresh an open preview after a change. Older images ignore the file.
 
 Kuma observations may include `observedAt` in integer Unix milliseconds. Lumo uses it only if it is at most five minutes old and no later than either the snapshot or the current time. Otherwise the available feed timestamp is labelled as a snapshot, not an observation. A down monitor may supply `diagnostic: { "kind": "http_status", "status": 503 }` with an integer status from 400 to 599, or an object containing only `kind` set to `timeout`, `dns`, `tls`, or `refused`. Lumo includes a typed diagnostic only with explicit `group: false` and an observation that is still fresh at admission. Legacy monitors can show status but cannot supply a diagnostic. Ineligible, malformed, or absent diagnostics on a down check produce “No error code supplied”; Lumo does not infer a code from arbitrary source fields or probe the monitor.
 

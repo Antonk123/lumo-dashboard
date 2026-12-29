@@ -69,7 +69,7 @@ A single-page app with no router. `main.tsx` holds the shell, auth screens and t
 
 - Lumo side (`attention.mjs`, `src/Attention.tsx`): an admin reviews the exact alert preview, then explicitly sends. `POST /api/attention/hermes` binds key and preview bytes with an ephemeral HMAC tag and answers `412` if the preview or snapshot changed. The request goes to `attention-hermes/request.json` only when a fresh `heartbeat.json` exists. One outstanding job, 600 UTF-8 bytes of model text.
 - Consumer side (`tools/hermes_handoff.py`): runs outside the web container, claims the request in a durable journal before inference, runs one tool-free Hermes turn and publishes `result.json`. An ambiguous or interrupted claim is settled as failed and is never rerun.
-- Raw display names, check IDs, URLs and provider messages must not reach the model text. Aliases come only from the reviewed list in the doc, never inferred from names.
+- Raw display names, check IDs, URLs and provider messages must not reach the model text. Aliases come only from the built-in product names and the operator's private `hermes-aliases.json`, never inferred from names. Never add installation-specific names to code, tests or docs.
 - Message validation exists on both sides (`validMessage` in `attention.mjs`, the worker's own checks). Keep them in step.
 
 `tools/reconcile.py` is an optional pull-based updater for a Portainer-managed installation; its contract is in `docs/DELIVERY.md`. `tools/collector.py` is the reference exporter for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
