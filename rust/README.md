@@ -46,3 +46,34 @@ Docker, Bash, Git and OpenSSL are required. The script builds both images, alter
 Both servers start with a new volume, create an administrator and a standard member, and restart before login. The [driver](bench.mjs) uses a separate container on the server's loopback interface. The standard member has 64 fictional apps, eight favorites, eight groups and three cards. After 500 warm-up reads, the driver times 1,000 sequential authenticated GETs and drains each response. Eight concurrent loops then make 10,000 GETs total. Finally 100 sequential PUTs alternate the theme using the previous ETag.
 
 RSS and peak RSS are Linux process measurements from `/proc/1/status`. They exclude the load generator and Docker VM. CPU is the change in user and system ticks in `/proc/1/stat` during concurrent reads. Docker's local `.Size` field depends on the image store and does not measure network transfer. The workload excludes asset downloads, browser rendering, proxies and live provider traffic. The original single-user [prototype measurements](prototype-results.csv) are kept separately.
+
+## Full backend results
+
+Both images were built from `5747ba6` for Linux/arm64 with Node 26.15.1 and Rust 1.101.0 (release). The Node runtime, its production Dockerfile and React sources are unchanged from `525b3ca`. The table shows medians of [five paired runs](results.csv). Each p50 and p95 is calculated within a run before taking the median across runs. Image sizes are decimal MB. The Rust executable with the client embedded measured 7.69 MB.
+
+| Measurement | Node | Rust |
+| --- | ---: | ---: |
+| Local Docker image, MB | 276.98 | 26.30 |
+| Server RSS after restart, MiB | 90.62 | 4.76 |
+| RSS after warm-up, MiB | 109.63 | 4.97 |
+| Peak RSS including login, MiB | 122.48 | 36.65 |
+| Login, ms | 264.8 | 266.3 |
+| Dashboard GET p50, ms | 0.301 | 0.403 |
+| Dashboard GET p95, ms | 0.636 | 0.567 |
+| Dashboard GET/s, eight clients | 3,813 | 3,375 |
+| Server CPU ms per 1,000 concurrent reads | 190 | 304 |
+| Dashboard PUT p50, ms | 5.87 | 5.97 |
+
+Warm RSS fell by about 95% and peak RSS by 70%. Both versions use the same scrypt cost parameters. Allow headroom above the observed peak for concurrent logins.
+
+The single-user prototype served one stored JSON document. The complete implementation reads and reconciles multiple projections and calculates the same ETag as Node. In this workload the median Rust read took an extra 0.102 ms, throughput fell by 11% and CPU per 1,000 reads rose by 60%. Login and save times were similar. Tail timings varied across runs. These results describe the two builds on one machine. They do not measure perceived page speed.
+
+The main runs match the prototype harness, with no explicit Docker CPU, memory or PID limits. In [five more rounds](limited-results.csv), the server container received the Compose limits and restrictions. To reproduce them add `--memory=192m --pids-limit=80 --cap-drop=ALL --security-opt=no-new-privileges:true` to the server's `docker run -d` in [compare.sh](compare.sh). The load generator was unchanged. Node and Rust reached 3,719 and 3,357 reads/s, respectively. Median reads took 0.299 and 0.402 ms, while warm RSS reached 99.13 and 4.95 MiB. The benchmark exercises a member dashboard. It does not time the admin features, backup or collector.
+
+### Trade-offs and verification
+
+The same React build was served by both images. All 16 outputs matched after decoding with identity, gzip and Brotli negotiation. Both images passed the Compose first-run, replacement and recovery exercise. The interoperability tests use synthetic data. Live providers and the external Hermes worker were not involved.
+
+This branch keeps the current Node delivery workflow. Run the Rust checks explicitly. The Rust JSON parser rejects lone UTF-16 surrogates, out-of-range numbers and excessive nesting. A malformed value in an otherwise usable discovery file can cause the whole feed to be marked invalid. Use the supported collector format.
+
+A separate [two-round trial](allocator-trial.csv) used `mimalloc` 0.1.52 (default features disabled) as the Rust global allocator on musl, with no other source changes. The executable served 4,873–4,969 reads/s but warm RSS reached 51.2 MiB and peak RSS reached 69.4 MiB. This trial was too short to draw general conclusions. The branch retains the system allocator for the smaller memory footprint.
