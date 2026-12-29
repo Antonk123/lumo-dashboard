@@ -41,6 +41,7 @@ CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, the thr
 - `api.mjs` registers everything under `/api`: scrypt password auth with a `lumo_session` cookie, rate-limited setup and login, user creation, `/metrics`, `/discovery` and `/dashboard`. It opens `lumo.sqlite` in the data directory.
 - `layout.mjs` holds card and group validation and `reconcile`/`project`, which convert between dashboard representations.
 - `discovery.mjs` reads and validates `discovery.json`, a snapshot that a separate operator process drops into the data directory. The web app never contacts providers, scans the network or holds provider credentials.
+- `backup.mjs` is the `create`/`verify`/`restore` command and the start-up step that puts a staged restore in place. A new file in the data directory that holds user or operator input must be added to its `FILES`; the contract is in `docs/BACKUP.md`.
 - `attention.mjs` implements the Watchlist (`attention-watchlist.json`) and the Ask Hermes spool.
 
 ### Three dashboard representations

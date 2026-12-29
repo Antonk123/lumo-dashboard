@@ -44,7 +44,15 @@ To upgrade, run `docker compose pull && docker compose up -d --wait`. To pin a v
 export LUMO_IMAGE=ghcr.io/antonk123/lumo-dashboard@sha256:REPLACE_WITH_APPROVED_DIGEST
 ```
 
-Keep the same Compose project name and volume. `LUMO_LABEL` seeds the display name only when `settings.json` does not exist. Do not store sensitive data in this value. Never delete the volume during upgrade. See [Delivery](docs/DELIVERY.md) for the upgrade and rollback contract.
+Keep the same Compose project name and volume. `LUMO_LABEL` seeds the display name only when `settings.json` does not exist. Do not store sensitive data in this value. Never delete the volume during upgrade. [Back up](docs/BACKUP.md) first. See [Delivery](docs/DELIVERY.md) for the upgrade and rollback contract.
+
+## Back up
+
+```sh
+docker compose exec -T lumo node backup.mjs create > lumo-backup.json.gz
+```
+
+The file holds accounts and dashboards, including password hashes, so store it privately and on another machine. [Backup and restore](docs/BACKUP.md) covers verification, scheduling and restoring.
 
 ## Feedback and license
 

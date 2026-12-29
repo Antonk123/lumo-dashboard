@@ -4,6 +4,7 @@
 !layout.mjs
 !discovery.mjs
 !attention.mjs
+!backup.mjs
 !package.json
 !package-lock.json
 !index.html
