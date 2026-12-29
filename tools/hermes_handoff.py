@@ -53,6 +53,12 @@ UNSAFE_ANSWER = re.compile(
     r'|\b[A-Za-z0-9-]{36,}\b',
     re.IGNORECASE,
 )
+# Rewrite valid prose clock times, never permit colon-shaped endpoints in output.
+CLOCK_TIME = re.compile(
+    r'(?<![\w.:+-])(?P<prefix>(?i:kl\.|klockan|runt|at|around) +)'
+    r'(?P<h>[01]?[0-9]|2[0-3]):(?P<m>[0-5][0-9])(?::(?P<s>[0-5][0-9]))?'
+    r'(?![\w:+-]|\.[\w.])'
+)
 PROMPT = (
     'Interpret one Lumo status observation. Use only the typed facts below. In at most two short '
     'plain-text sentences, explain what the observation indicates and what is not known. Do not '
@@ -171,6 +177,15 @@ def _result(request_id, answer=None):
 
 
 def _answer(value):
+    if not isinstance(value, str) or len(value) > MAX_ANSWER_CHARS:
+        return None
+    # Keep the existing single-line receipt contract. Permit ordinary paragraphs,
+    # but do not turn other control characters into displayable text.
+    value = re.sub(r'[ ]*\n(?:[ ]*\n)*[ ]*', ' ', value)
+    def clock(m):
+        seconds = f' {m["s"]} s' if m['s'] is not None else ''
+        return f'{m["prefix"]}{m["h"]} h {m["m"]} min{seconds}'
+    value = CLOCK_TIME.sub(clock, value)
     if not _text(value, MAX_ANSWER_CHARS):
         return None
     value = value.strip()
@@ -183,7 +198,7 @@ def _validated_result(value):
     if (set(value) not in ({'version', 'id', 'state'}, {'version', 'id', 'state', 'answer'})
             or not isinstance(value['id'], str) or not UUID.fullmatch(value['id'])
             or value['state'] not in ('completed', 'failed')
-            or ('answer' in value and (_answer(value['answer']) is None or value['answer'].strip() != value['answer']))):
+            or ('answer' in value and (not isinstance(value['answer'], str) or _answer(value['answer']) != value['answer']))):
         raise InvalidSpool
     return value
 
