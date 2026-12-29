@@ -273,3 +273,97 @@ test('Downloads preserves real zeroes, including a queue reading without a rate'
     await closeDetails();
   }
 });
+
+test('all 16 widget types resize in the preview and after saving and reloading', async () => {
+  const snapshot = {
+    ...fresh,
+    stats: { downloadMbps: 230, queued: 3, temperatureC: 21, running: 6, blockedPercent: 12, backupOk: 2 },
+    monitors: Array.from({ length: 28 }, (_, i) => ({
+      id: 'm' + i, name: 'Check ' + i, state: 'up',
+      day: { up: 9, down: 1, bars: 'u'.repeat(24) },
+      week: { up: 99, down: 1, bars: 'u'.repeat(24) },
+    })),
+    clusters: [{
+      id: 'lab', name: 'Lab', quorum: true,
+      nodes: ['east', 'west'].map(id => ({
+        id, name: id, online: true, cpu: 20, ram: 30, vms: 1, containers: 2,
+      })),
+    }],
+  };
+  await feed(snapshot);
+  await reload('fresh');
+  await click('Widgets');
+  for (const name of ['Uptime Kuma', 'Plex', 'UniFi', 'Proxmox', 'UTC clock', 'Pi-hole', 'Docker', 'Weather', 'Backups']) {
+    await studio('Library');
+    await studio('Add ' + name);
+  }
+  await studio('Configure Uptime Kuma');
+  await studio('7d');
+  await studio('Apply');
+  const titles = await dialog().locator('.ws-row button[aria-label^="Configure "]').evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('aria-label')),
+  );
+  assert.equal(titles.length, 16);
+
+  const prior = new Map();
+  async function measure(root, surface, size) {
+    const boxes = await root.locator('.wd-tile').evaluateAll(tiles => tiles.map(tile => ({
+      type: tile.dataset.widget, size: tile.dataset.size,
+      width: tile.offsetWidth, height: tile.offsetHeight,
+      overflow: tile.scrollWidth > tile.clientWidth + 1,
+    })));
+    assert.ok(boxes.length);
+    for (const box of boxes) {
+      const key = surface + ' ' + box.type;
+      assert.equal(box.size, size.toLowerCase(), key);
+      assert.equal(box.overflow, false, key + ' ' + size);
+      const old = prior.get(key);
+      if (old && old.size !== box.size) {
+        assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);
+        if (surface === 'preview') assert.ok(box.width > old.width, key);
+      }
+      prior.set(key, box);
+    }
+  }
+
+  for (const size of ['Small', 'Medium', 'Large']) {
+    if (size !== 'Small') await click('Widgets');
+    for (const name of titles) {
+      await studio(name);
+      await studio(size);
+      await measure(dialog(), 'preview', size);
+      if (name === 'Configure Uptime Kuma') assert.match(await dialog().locator('.ws-preview').innerText(), /99\.00/);
+      await studio('Apply');
+    }
+    await studio('Save widgets');
+    await dialog().waitFor({ state: 'hidden' });
+    await reload('fresh');
+    for (let i = 0; i < 5; i++) {
+      if (i) await click('Next widgets');
+      for (const width of [320, 393, 768, desktop.width]) {
+        await page.setViewportSize({ width, height: desktop.height });
+        await measure(page.locator('.widget-deck'), width, size);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      }
+    }
+    assert.equal(prior.size, 16 * 5);
+  }
+
+  // With the other two cards unchanged, the size controls the share of the row.
+  await reload('fresh');
+  let previousWidth = 0;
+  for (const size of ['Small', 'Medium', 'Large']) {
+    await click('Configure Lumo');
+    await studio(size);
+    await studio('Save changes');
+    await dialog().waitFor({ state: 'hidden' });
+    const { width } = await widget('system').boundingBox();
+    assert.ok(width > previousWidth);
+    previousWidth = width;
+  }
+  await click('Configure Lumo');
+  await studio('Small');
+  await studio('Cancel');
+  await dialog().waitFor({ state: 'hidden' });
+  assert.equal((await widget('system').boundingBox()).width, previousWidth);
+});

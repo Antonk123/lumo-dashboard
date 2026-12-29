@@ -40,27 +40,52 @@
   width: 44px;
 }
 .wd-cards,
-.wd-pinned,
-.wd-drives {
-  display: grid;
+.wd-pinned {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
   gap: var(--gap);
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
 }
 .wd-cards {
   touch-action: pan-y pinch-zoom;
 }
+/* Share spare space by size. A fixed basis keeps compact neighbours usable. */
+.wd-tile[data-size='small'] {
+  --weight: 0.55;
+  --span: 72%;
+  --height: 112px;
+  --inset: 12px;
+}
+.wd-tile[data-size='medium'] {
+  --weight: 1;
+  --span: 86%;
+  --height: 148px;
+  --inset: 18px;
+}
+.wd-tile[data-size='large'] {
+  --weight: 1.65;
+  --span: 100%;
+  --height: 192px;
+  --inset: 26px;
+}
+.wd-cards > .wd-tile {
+  flex: var(--weight) 1 152px;
+}
 .wd-pinned {
-  grid-auto-flow: row;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  flex-wrap: wrap;
 }
+.wd-pinned > .wd-tile {
+  flex: var(--weight) 1 34%;
+}
+.wd-cards > :only-child,
 .wd-pinned > :last-child:nth-child(odd) {
-  grid-column: 1 / -1;
+  flex: none;
+  width: min(100%, max(230px, var(--span)));
 }
-@media (min-width: 1021px) {
-  .wd-pinned:has(.wd-cluster:first-child + .wd-storage:last-child) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.17fr);
-  }
+.wd-drives {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
 }
 .wd-tile {
   --tone: var(--blue);
@@ -101,11 +126,11 @@
   justify-content: flex-start;
   gap: 0;
   text-align: left;
-  padding: 17px var(--pad);
+  padding: var(--inset) var(--pad);
+  min-height: var(--height);
   border-radius: inherit;
   border: none;
   width: 100%;
-  height: 100%;
 }
 .wd-cap {
   display: flex;
@@ -256,6 +281,9 @@
   width: 24px;
   height: 24px;
 }
+.wd-cluster .wd-cap {
+  flex-wrap: wrap;
+}
 .wd-cluster .wd-body {
   justify-content: space-between;
   gap: 15px;
@@ -274,17 +302,23 @@
   gap: 8px;
 }
 .wd-load {
+  flex-wrap: wrap;
   gap: 24px;
   font-size: 12px;
   color: var(--muted);
 }
 .wd-load > span {
-  flex: 1;
+  flex: 1 1 100px;
+  white-space: nowrap;
   gap: 7px;
   --tone: var(--aqua);
 }
 .wd-load > span:last-child {
   --tone: var(--lilac);
+}
+.wd-load .wd-bar {
+  flex: 1;
+  min-width: 16px;
 }
 .wd-load b {
   color: var(--ink);
@@ -319,7 +353,8 @@
   min-width: 0;
 }
 .wd-storage {
-  padding: 17px var(--pad);
+  padding: var(--inset) var(--pad);
+  min-height: var(--height);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -537,8 +572,9 @@
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
   }
-  .wd-pinned {
-    grid-template-columns: minmax(0, 1fr);
+  .wd-pinned > .wd-tile {
+    flex: none;
+    width: min(100%, max(230px, var(--span)));
   }
   .wd-modal .sheet {
     width: 100%;
@@ -575,15 +611,26 @@
     border: 0;
   }
   .wd-cards {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-wrap: wrap;
+  }
+  .wd-cards > .wd-tile {
+    flex-basis: max(34%, 136px);
   }
   .wd-cards > :last-child:nth-child(odd) {
-    grid-column: 1 / -1;
+    flex: none;
+    width: min(100%, max(210px, var(--span)));
   }
-  .wd-drives {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  .wd-tile[data-size='small'] {
+    --height: 88px;
+    --inset: 10px;
+  }
+  .wd-tile[data-size='medium'] {
+    --height: 114px;
+    --inset: 15px;
+  }
+  .wd-tile[data-size='large'] {
+    --height: 154px;
+    --inset: 21px;
   }
   .wd-drives button {
     min-height: 56px;
@@ -598,8 +645,7 @@
     display: none;
   }
   .wd-metric .wd-body {
-    padding: 13px;
-    min-height: 94px;
+    padding-inline: 13px;
   }
   .wd-metric .wd-cap {
     gap: 4px;
@@ -641,7 +687,6 @@
   }
   .wd-pinned .wd-body,
   .wd-storage {
-    padding: 11px var(--pad) 13px;
     gap: 9px;
   }
   .wd-cluster .wd-cap > svg {
@@ -675,9 +720,23 @@
     height: 5px;
   }
 }
+/* Keep the drive rows stable when only the size setting changes. */
+@media (max-width: 500px) {
+  .wd-drives {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .wd-drives > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
 @media (max-width: 380px) {
-  .wd-cards {
+  .wd-drives {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .wd-cards > .wd-tile {
+    flex: none;
+    width: min(100%, max(210px, var(--span)));
   }
   .clock + .widget-deck .wd-pager {
     position: static;

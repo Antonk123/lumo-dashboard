@@ -6,6 +6,8 @@ Each account owns its shortcuts, groups and widget instances. Use **New group** 
 
 **Widgets** edits a draft. The library can add the same type multiple times. Overview cards page in sets of three. Storage and Proxmox stay visible when changing pages. Configure a storage card for up to three volumes; add another card to show more. Space is **free**, not used. Do not add two mounts of the same volume as separate capacity. Pick stable IDs so a missing disk never silently changes identity. Measured values are not substituted for missing samples. Standard accounts do not have access to operator telemetry.
 
+Choose **Small**, **Medium** or **Large** in a widget’s settings. The live preview shows the draft card at a reduced scale. Larger cards have more height and take a larger share of the row. The exact width depends on the screen and neighbouring cards. Cards can grow to fit long names, warnings and drive readings. **Cancel** discards the change.
+
 ## Choose the volumes on a Storage card
 
 Choose **Select drives** on the card. **Automatic** shows the app data filesystem followed by the first available operator volumes, up to three in total. For a fixed selection, remove a drive with the minus button before adding another if all three slots are occupied. This only changes your card, never the disks. Use the arrows to reorder drives and the label fields to rename them for this card.
