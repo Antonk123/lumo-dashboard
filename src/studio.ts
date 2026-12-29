@@ -74,17 +74,20 @@ export type Extras = {
   >;
   history?: Partial<Record<'clients' | 'streams' | 'lights' | 'plays' | 'downloadMbps', number[]>>;
 };
-export type StudioProps = {
+type BoardProps = {
   cards: Card[];
   feed: Feed | null;
   metrics: Metrics | null;
   admin: boolean;
   busy: boolean;
+};
+export type StudioProps = BoardProps & {
+  preview: (card: Card) => React.ReactNode;
   initialId?: string;
   save: (cards: Card[]) => void;
   close: () => void;
 };
-export type WidgetProps = Omit<StudioProps, 'initialId' | 'save' | 'close'> & {
+export type WidgetProps = BoardProps & {
   now: Date;
   data: Dashboard;
   configure: (id: string) => void;

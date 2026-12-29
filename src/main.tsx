@@ -651,6 +651,27 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     show('App group');
   }
   const freshFeed = admin && fresh(feed) ? feed : null;
+  const deck = (cards: Dashboard['cards']) => (
+    <WidgetDeck
+      data={data}
+      cards={cards}
+      now={now}
+      metrics={metrics}
+      feed={freshFeed}
+      admin={admin}
+      busy={busy}
+      navigate={go}
+      configure={(id) => {
+        show('Widgets');
+        setCardId(id);
+      }}
+      discover={() => show('Discover')}
+      favorite={(id) => {
+        const app = byId.get(id);
+        if (app) void favorite(app);
+      }}
+    />
+  );
   const waiting = suggested(feed, data.apps).length;
   const statusByUrl = new Map((fresh(feed) ? feed?.apps : [])?.map((x) => [keyFor(x.url), x.status]));
   const groupHits = query.trim()
@@ -773,25 +794,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   <div>{localTime(now)}</div>
                   <p>{now.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
                 </div>
-                <WidgetDeck
-                  data={data}
-                  cards={data.cards}
-                  now={now}
-                  metrics={metrics}
-                  feed={freshFeed}
-                  admin={admin}
-                  busy={busy}
-                  navigate={go}
-                  configure={(id) => {
-                    show('Widgets');
-                    setCardId(id);
-                  }}
-                  discover={() => show('Discover')}
-                  favorite={(id) => {
-                    const app = byId.get(id);
-                    if (app) void favorite(app);
-                  }}
-                />
+                {deck(data.cards)}
                 {!!waiting && (
                   <button className="inbox" onClick={() => show('Discover')}>
                     <Compass />
@@ -1031,6 +1034,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
               metrics={metrics}
               admin={admin}
               busy={busy}
+              preview={(card) => deck([card])}
               initialId={cardId}
               close={() => show('')}
               save={(cards) => save({ cards })}

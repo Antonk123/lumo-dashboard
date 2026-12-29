@@ -130,29 +130,6 @@ type SettingsProps = Pick<StudioProps, 'feed' | 'metrics'> & {
 };
 type Readings = ReturnType<typeof driveReadings>;
 
-function FreeSpace({ readings }: { readings: Readings }) {
-  return (
-    <div className="ws-drives">
-      {readings.map(({ id, label, percent, low, free }) => (
-        <div key={id} className={low ? 'ws-low' : ''}>
-          <b>{label}</b>
-          {low && <small>Low space · </small>}
-          {percent === null || free == null ? (
-            <small>Unavailable</small>
-          ) : (
-            <>
-              <strong>{capacity(free)}</strong> <small>· {Math.round(percent)}%</small>
-              <div className="ws-bar">
-                <span style={{ width: `${percent}%` }} />
-              </div>
-            </>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
-
 function Drives({ card, change, feed, metrics, readings }: SettingsProps & { readings: Readings }) {
   const selected: NonNullable<Card['drives']> = card.drives ?? readings.map(({ id }) => ({ id }));
   const drives = [{ id: 'local' }, ...(feed?.disks ?? []).map(({ id }) => ({ id }))];
@@ -341,27 +318,24 @@ function Monitors({ card, feed, change }: SettingsProps) {
   );
 }
 
-function Settings(props: SettingsProps) {
+function Settings(props: SettingsProps & Pick<StudioProps, 'preview'>) {
   const { card, change, feed, metrics } = props;
   const readings =
     card.type === 'storage' && card.drives?.length !== 0 ? driveReadings(card, metrics, feed?.disks) : [];
-  const [label, Icon, description, color] = library[card.type];
+  const [label] = library[card.type];
   return (
     <>
-      <div className="ws-preview">
-        <h3>
-          <Icon style={{ color }} />
-          {card.name?.trim() || label}
-          <small>{card.type === 'storage' ? 'Free space' : description}</small>
-        </h3>
-        {!!readings.length && <FreeSpace readings={readings} />}
-      </div>
       <Choices<Card['size']>
         label="Size"
         options={['small', 'medium', 'large']}
         value={card.size}
         change={(size) => change({ size })}
       />
+      <div className="ws-stage">
+        <div className="ws-preview" inert>
+          {props.preview(card)}
+        </div>
+      </div>
       <label>
         Display name
         <input
@@ -445,7 +419,7 @@ export function WidgetStudio(props: StudioProps) {
   return <Editor key={String(props.admin)} {...props} />;
 }
 
-function Editor({ cards, save, close, busy, admin, initialId, feed, metrics }: StudioProps) {
+function Editor({ cards, save, close, busy, admin, initialId, feed, metrics, preview }: StudioProps) {
   const allowed = (type: Kind) => admin || base.has(type);
   const [draft, setDraft] = useState(() =>
     cards
@@ -496,6 +470,7 @@ function Editor({ cards, save, close, busy, admin, initialId, feed, metrics }: S
           <fieldset disabled={busy}>
             <Settings
               card={editing}
+              preview={preview}
               metrics={metrics}
               feed={admin ? feed : null}
               change={(patch) => setEditing({ ...editing, ...patch })}
