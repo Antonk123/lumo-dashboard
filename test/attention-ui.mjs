@@ -50,14 +50,14 @@ const mime = new Map([['css', 'text/css'], ['js', 'text/javascript'], ['svg', 'i
 const date = new Date('2026-12-27T18:41:00Z').valueOf();
 const checks = [
   { key: 'monitor:home', label: 'Home Assistant', source: 'Uptime Kuma', state: 'ok', summary: 'Monitor responding', at: date, url: null },
-  { key: 'disk:data2', label: 'DATA2', source: 'Storage collector', state: 'warning', summary: '7% free · 1.12 TB remaining', at: date, url: null },
+  { key: 'disk:media2', label: 'MEDIA2', source: 'Storage collector', state: 'warning', summary: '7% free · 1.12 TB remaining', at: date, url: null },
   { key: 'monitor:plex', label: 'Plex · Main', source: 'Uptime Kuma', state: 'down', summary: 'Monitor did not get a response', at: date, url: 'https://kuma.example.test/status' },
   { key: 'backup', label: 'Nightly backups', source: 'Proxmox Backup Server', state: 'warning', summary: '1 recent backup job failed', at: date - 60000, url: null },
   { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', summary: 'No data yet', at: null, url: 'javascript:alert(1)' },
 ];
 const alertContext = {
   'monitor:plex': 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Down\nError: HTTP 503',
-  'disk:data2': 'Alert: DATA2\nSource: Storage collector\nStatus: Warning\nFree space: 7%',
+  'disk:media2': 'Alert: MEDIA2\nSource: Storage collector\nStatus: Warning\nFree space: 7%',
 };
 checks[2].diagnostic = { kind: 'http_status', status: 503 };
 let selected = checks.slice(0, 4).map(({ key }) => key);
@@ -148,7 +148,7 @@ try {
   const watch = dialog('Watchlist');
   await visible(watch.getByText('Uptime Kuma · 18:41').first());
   assert.deepEqual(await watch.getByRole('button', { name: /^Inspect / }).evaluateAll((buttons) => buttons.map((item) => item.getAttribute('aria-label'))), [
-    'Inspect Plex · Main', 'Inspect DATA2', 'Inspect Nightly backups', 'Inspect Home Assistant',
+    'Inspect Plex · Main', 'Inspect MEDIA2', 'Inspect Nightly backups', 'Inspect Home Assistant',
   ]);
   await visible(button('Inspect Plex · Main', watch).getByText('Down', { exact: true }).last());
   await shot('attention-watchlist');
@@ -244,12 +244,12 @@ try {
   await visible(detail.getByText('Snapshot time', { exact: true }));
   assert.deepEqual(handoffs, [], 'cancel must not POST');
   await button('Back to watchlist', detail).click();
-  await button('Inspect DATA2', watch).click();
-  const diskDetail = dialog('DATA2');
+  await button('Inspect MEDIA2', watch).click();
+  const diskDetail = dialog('MEDIA2');
   await button('Ask Hermes', diskDetail).click();
   await button('When should I free up space?', confirm).click();
   assert.match(await question.inputValue(), /free up space/i);
-  await visible(included.getByText(/Alert: DATA2.*Free space: 7%/s));
+  await visible(included.getByText(/Alert: MEDIA2.*Free space: 7%/s));
   assert.doesNotMatch(await question.inputValue(), /7%|1\.12/);
   await button('Cancel', confirm).click();
   await button('Back to watchlist', diskDetail).click();
