@@ -1,4 +1,4 @@
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web
 WORKDIR /build
 COPY package*.json ./
 RUN npm ci --ignore-scripts --no-fund --no-audit
@@ -7,13 +7,13 @@ COPY src ./src
 COPY public ./public
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM node:24-alpine AS runtime-deps
+FROM --platform=$BUILDPLATFORM node:26-alpine AS runtime-deps
 WORKDIR /build
 COPY package*.json ./
 # Pure JS runtime dependencies only; SQLite is built into the target Node image.
 RUN npm ci --omit=dev --ignore-scripts --no-fund --no-audit && ! find node_modules -name '*.node' | grep -q .
 
-FROM node:24-alpine
+FROM node:26-alpine
 ARG REVISION
 LABEL org.opencontainers.image.revision=$REVISION
 WORKDIR /app
