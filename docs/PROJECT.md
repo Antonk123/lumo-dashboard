@@ -9,7 +9,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 ## Where things stand
 
 - Version `0.5.0-dev.3`. There is no numbered stable release yet; `latest` is the newest accepted build.
-- Shipped: accounts and per-user dashboards, groups, favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a Watchlist, and the optional Ask Hermes handoff.
+- Shipped: accounts and per-user dashboards, groups, favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a Watchlist, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
 ## Open work
@@ -19,7 +19,7 @@ Track new items as GitHub issues and link them here while they are the current f
 - Decide the first numbered release and publish version tags and release notes alongside `latest`.
 - First load in a hidden or embedded web view can show `Unknown` and `No connected feed` until a manual refresh. Suspected cause: the initial requests in the board are skipped while `document.hidden` is true.
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
-- Rehearse an upgrade and rollback with real writes in a disposable environment, including a restored backup.
+- Rehearse an upgrade and an image rollback with real writes in a disposable environment. CI already restores a backup on an empty volume.
 - Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.
 - No password recovery in the interface yet.
 

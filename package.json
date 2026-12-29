@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs",
-    "check": "npm run build && node --check server.mjs && node --check smoke.mjs && npm test",
+    "check": "npm run build && node --check server.mjs && node --check backup.mjs && node --check smoke.mjs && npm test",
     "build": "tsc --noEmit && vite build",
     "test:ui": "node test/browser.mjs && node test/attention-ui.mjs && node test/settings-ui.mjs && node test/settings-ui.mjs --draft && node test/discover-regression.mjs && node test/widget-regression.mjs"
   },
