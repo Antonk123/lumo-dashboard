@@ -100,3 +100,39 @@ test('corrupt settings must not be overwritten on startup', async t => {
   await assert.rejects(createApp(dir, 'local'), /Invalid display label/);
   assert.equal(await readFile(file, 'utf8'), '{}');
 });
+
+test('build outputs are compressed on request and stay cacheable', async (t) => {
+  const { request } = await import('node:http');
+  const { brotliDecompressSync, gunzipSync } = await import('node:zlib');
+  const dir = await mkdtemp(join(tmpdir(), 'lumo-compress-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const { createApp } = await import('../server.mjs');
+  const server = await createApp(dir, 'c'.repeat(40));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.listening && server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const script = (await (await fetch(url)).text()).match(/src="(\/assets\/[^"]+\.js)"/)[1];
+  // node:http, because fetch decodes the body and hides the encoding in use.
+  const get = (coding) =>
+    new Promise((resolve, reject) => {
+      request(url + script, { headers: coding ? { 'accept-encoding': coding } : {} }, (res) => {
+        const parts = [];
+        res.on('data', (part) => parts.push(part));
+        res.on('end', () => resolve({ headers: res.headers, body: Buffer.concat(parts) }));
+      })
+        .on('error', reject)
+        .end();
+    });
+  const plain = await get(null);
+  assert.equal(plain.headers['content-encoding'], undefined);
+  assert.equal(plain.headers.vary, 'Accept-Encoding');
+  const br = await get('gzip, br');
+  assert.equal(br.headers['content-encoding'], 'br');
+  assert.match(br.headers['cache-control'], /immutable/);
+  assert.ok(br.body.length < plain.body.length / 2);
+  assert.deepEqual(brotliDecompressSync(br.body), plain.body);
+  const gz = await get('gzip');
+  assert.equal(gz.headers['content-encoding'], 'gzip');
+  assert.deepEqual(gunzipSync(gz.body), plain.body);
+});

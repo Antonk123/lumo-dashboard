@@ -5,6 +5,8 @@ import { extname } from 'node:path';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import zlib, { brotliCompress, gzip as gzipCompress } from 'node:zlib';
 
 const asset = (name) => readFile(new URL(name, import.meta.url), 'utf8');
 const { version } = JSON.parse(await asset('package.json'));
@@ -58,6 +60,16 @@ export async function createApp(directory, revision, initialLabel = 'My dashboar
     '.txt': 'text/plain',
     '.html': 'text/html',
   };
+  const compressible = new Set(['.js', '.css', '.svg', '.webmanifest', '.txt', '.html']);
+  const brotli = (bytes) =>
+    promisify(brotliCompress)(bytes, {
+      params: {
+        // Near the best ratio at a small fraction of the time of the top level.
+        [zlib.constants.BROTLI_PARAM_QUALITY]: 9,
+        [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
+      },
+    });
+  const gzip = (bytes) => promisify(gzipCompress)(bytes, { level: 9 });
   // Register exact build outputs; never interpret a request path as a filename.
   for (const file of await readdir(root, { recursive: true, withFileTypes: true })) {
     if (!file.isFile()) continue;
@@ -65,12 +77,21 @@ export async function createApp(directory, revision, initialLabel = 'My dashboar
     const type = types[extname(path)];
     if (!type || path === 'index.html') continue;
     const bytes = await readFile(new URL(path, root));
-    app.get('/' + path, async (_, reply) => {
+    // Text outputs are compressed once, on first use, and kept in memory.
+    const packed = compressible.has(extname(path)) && bytes.length > 1024 ? {} : null;
+    app.get('/' + path, async (request, reply) => {
       reply.header(
         'Cache-Control',
         path.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
       );
-      return reply.type(type).send(bytes);
+      reply.type(type);
+      if (!packed) return reply.send(bytes);
+      reply.header('Vary', 'Accept-Encoding');
+      const accepted = String(request.headers['accept-encoding'] ?? '');
+      const coding = /\bbr\b/.test(accepted) ? 'br' : /\bgzip\b/.test(accepted) ? 'gzip' : null;
+      if (!coding) return reply.send(bytes);
+      packed[coding] ??= coding === 'br' ? brotli(bytes) : gzip(bytes);
+      return reply.header('Content-Encoding', coding).send(await packed[coding]);
     });
   }
   await registerApi(app, directory, async () => {
