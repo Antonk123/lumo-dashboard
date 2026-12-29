@@ -16,7 +16,6 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 Track new items as GitHub issues and link them here while they are the current focus.
 
-- Make the container package public so the install in the README works for everyone.
 - Decide the first numbered release and publish version tags and release notes alongside `latest`.
 - First load in a hidden or embedded web view can show `Unknown` and `No connected feed` until a manual refresh. Suspected cause: the initial requests in the board are skipped while `document.hidden` is true.
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.

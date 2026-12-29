@@ -732,14 +732,32 @@ test('invalid usernames and passwords leave setup open; concurrent enrollment ha
   assert.deepEqual(results.map((r) => r.statusCode).sort(), [200, 409]);
 });
 
-test('only loopback peers using loopback hosts may use an HTTP origin and cookie', async (t) => {
+test('a loopback address in the browser may use HTTP, also through a published container port', async (t) => {
+  const gateway = '172.18.0.1';
+  for (const peer of ['127.0.0.1', gateway]) {
+    const f = await fixture(t);
+    const body = { ...f.admin, code: await f.code() };
+    for (const headers of [
+      { host: 'lumo.example', origin: 'http://lumo.example' },
+      { host: '192.0.2.10:3187', origin: 'http://192.0.2.10:3187' },
+      { host: 'localhost.example:3187', origin: 'http://localhost.example:3187' },
+      { host: 'localhost:3187', origin: 'http://localhost:3000' },
+      { host: 'localhost:3187', origin: 'http://evil.example' },
+      { host: 'localhost:3187', origin: 'null' },
+    ]) {
+      denied(await f.send('setup', body, headers, peer), 403);
+    }
+    const local = { host: 'localhost:3187', origin: 'http://localhost:3187' };
+    const res = await f.send('setup', body, local, peer);
+    cookieOf(res);
+    assert.ok(!res.headers['set-cookie'].includes('Secure'));
+  }
+  // A proxy that rewrites Host must not cost a client without an Origin its Secure cookie.
   const f = await fixture(t);
-  const body = { ...f.admin, code: await f.code() };
-  const local = { host: 'localhost:8080', origin: 'http://localhost:8080' };
-  denied(await f.send('setup', body, local, '192.0.2.1'), 403);
-  const res = await f.send('setup', body, local);
-  cookieOf(res);
-  assert.ok(!res.headers['set-cookie'].includes('Secure'));
+  await f.setup();
+  const res = await f.send('login', f.admin, { host: '127.0.0.1:3187' }, gateway);
+  assert.equal(res.statusCode, 200);
+  assert.ok(res.headers['set-cookie'].includes('Secure'));
 });
 
 test('login authenticates stored credentials; logout revokes the session server-side', async (t) => {
