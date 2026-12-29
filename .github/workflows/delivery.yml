@@ -2,7 +2,7 @@ name: Delivery
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
     inputs:
       offline_copy:
@@ -33,11 +33,11 @@ jobs:
           docker build --build-arg REVISION="$GITHUB_SHA" -t lumo:test .
           LUMO_IMAGE=lumo:test bash ci/smoke.sh
   publish:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    concurrency: lumo-dev-publish
+    concurrency: lumo-publish-${{ github.ref_name }}
     env:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
     permissions:
@@ -105,14 +105,19 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
-      - name: Promote verified main tip to edge
+      - name: Promote the verified branch tip (dev to edge, main to latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ${{ steps.ref.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
           set -euo pipefail
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          case "$GITHUB_REF_NAME" in
+            dev) channel=edge ;;
+            main) channel=latest ;;
+            *) exit 1 ;;
+          esac
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
           test "$tip" = "$GITHUB_SHA"
-          docker buildx imagetools create --tag "$IMAGE:edge" "$IMAGE@$DIGEST"
-          docker buildx imagetools inspect "$IMAGE:edge"
+          docker buildx imagetools create --tag "$IMAGE:$channel" "$IMAGE@$DIGEST"
+          docker buildx imagetools inspect "$IMAGE:$channel"

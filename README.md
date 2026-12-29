@@ -1,6 +1,6 @@
 # Lumo
 
-A private-development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Organize saved shortcuts with **New group**. Favorites and search still reach grouped apps directly. In **Widgets**, add cards from the library, configure each instance, then save. Storage reports free space on the data filesystem and on volumes explicitly published by an operator. See [Widgets and telemetry](docs/WIDGETS.md). The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
+A development preview of a self-hosted dashboard built with React, TypeScript, Fastify and SQLite. Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Organize saved shortcuts with **New group**. Favorites and search still reach grouped apps directly. In **Widgets**, add cards from the library, configure each instance, then save. Storage reports free space on the data filesystem and on volumes explicitly published by an operator. See [Widgets and telemetry](docs/WIDGETS.md). The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
 
 Use **Settings** for the editable parts of your workspace: apps and groups, favorites, Widget Studio, theme, sources and account. The owner can also edit Watchlist there. Shortcut edits affect only Lumo; source status is read-only and provider access is managed outside the web container. Existing shortcuts to the individual editors still work from Home.
 
@@ -26,7 +26,7 @@ For Docker or remote access, use an HTTPS reverse proxy targeting the loopback b
 
 ## Install an approved build
 
-Use Docker Compose with the included `compose.yaml`. Use the **verified digest** from a successful Delivery run. Until the GHCR package is public, sign in with read-only package access on the target first. No on-host build or CI callback to the target is needed.
+Use Docker Compose with the included `compose.yaml`. Stable builds come from `main` and are tagged `latest`; `edge` follows the `dev` branch and can break. Use the **verified digest** from a successful Delivery run on `main`. Until the GHCR package is public, sign in with read-only package access on the target first. No on-host build or CI callback to the target is needed.
 
 ```sh
 export LUMO_IMAGE=ghcr.io/antonk123/lumo-dashboard@sha256:REPLACE_WITH_APPROVED_DIGEST
@@ -36,3 +36,7 @@ curl -fsS http://127.0.0.1:3187/healthz
 ```
 
 Keep the same Compose project name and volume. `LUMO_LABEL` seeds the display name only when `settings.json` does not exist. Do not store sensitive data in this value. Never delete the volume during upgrade. See [Delivery](docs/DELIVERY.md) before any deployment.
+
+## Feedback and license
+
+Lumo is under development. Open an issue for bugs, questions and ideas; do not include hostnames, addresses, tokens or screenshots of private dashboards. Released under the [MIT License](LICENSE).
