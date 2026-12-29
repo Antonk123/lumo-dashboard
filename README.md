@@ -22,7 +22,7 @@ Open `http://127.0.0.1:8080` from the same host. For the browser test, use `npx 
 
 Use the single-use code in `data/setup-code` from the server console to create the administrator. In Compose, open a private terminal on the Docker host and run `docker compose exec lumo cat /app/data/setup-code`. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. There is no password recovery UI yet.
 
-For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in is only for direct local development. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Instance sign-in throttling is shared behind a proxy. Dashboard edits from current clients use If-Match: reload after a conflict. Avoid editing from old tabs; legacy saves still replace the complete document.
+For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in works only when the browser itself uses `localhost` or `127.0.0.1`, for example on the Docker host or through an SSH tunnel. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Instance sign-in throttling is shared behind a proxy. Dashboard edits from current clients use If-Match: reload after a conflict. Avoid editing from old tabs; legacy saves still replace the complete document.
 
 ## Install
 
@@ -36,7 +36,7 @@ docker compose exec lumo cat /app/data/setup-code
 
 Open `http://127.0.0.1:3187` on the same host and create the administrator with the setup code. For access from other devices, put an HTTPS reverse proxy in front as described under First launch. Lumo is meant for a private network; do not expose it to the internet.
 
-The image is `ghcr.io/antonk123/lumo-dashboard`. `latest` follows `main` and is the build to install. `edge` follows `dev` and can break. If `docker compose pull` is refused, the package is still private; ask for access in an issue.
+The image is `ghcr.io/antonk123/lumo-dashboard`. `latest` follows `main` and is the build to install. `edge` follows `dev` and can break. The package is public, so no registry login is needed.
 
 To upgrade, run `docker compose pull && docker compose up -d --wait`. To pin a version, set `LUMO_IMAGE` to the verified digest from a successful Delivery run on `main`:
 

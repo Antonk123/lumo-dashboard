@@ -31,14 +31,15 @@ const lifetime = 60 * 60 * 12;
 const digest = (value) => createHash('sha256').update(value).digest();
 const publicUser = ({ username, role }) => ({ username, role });
 
+// Plain HTTP is accepted only for a loopback address in the browser. A published container port hides
+// the loopback peer behind the bridge gateway, so other peers must prove it with a matching Origin.
 function localHttp(request) {
   const { host, origin } = request.headers;
   const localPeer = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress);
   return (
-    localPeer &&
     !request.socket.encrypted &&
     /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) &&
-    (origin === undefined || origin === `http://${host}`)
+    (origin === `http://${host}` || (localPeer && origin === undefined))
   );
 }
 
