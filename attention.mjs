@@ -2,7 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { closeSync, constants, fsyncSync, lstatSync, openSync, renameSync,
   unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discovery, discoveryIsCurrent, freshObservation, freshSnapshot, readDiscovery, readJson,
+import { discoveryIsCurrent, freshObservation, freshSnapshot, readDiscovery, readJson,
   reviewedNames } from './discovery.mjs';
 
 const WATCHLIST = 'attention-watchlist.json';
@@ -60,6 +60,17 @@ function selected(directory) {
   if (doc?.version !== 1 || !Array.isArray(doc.items) || !validSelection(doc.items.map(x => x?.key)) ||
     !doc.items.every(item => validLabel(item.label))) return null;
   return doc.items;
+}
+
+// Reconcile before computing the editor ETag or admitting a question. Stay synchronous
+// from the selection read through rename so an in-flight poll cannot undo a save.
+function syncWatchlist(directory, { feed, identity, inventory }) {
+  const items = selected(directory);
+  if (!items || !inventory) return items;
+  const kept = items.filter(({ key }) => !key.startsWith('monitor:') || inventory.has(key.slice(8)));
+  if (kept.length === items.length) return items;
+  const current = () => freshSnapshot(feed.at, Date.now()) && discoveryIsCurrent(directory, identity);
+  return writeJson(directory, WATCHLIST, { version: 1, items: kept }, current) ? kept : items;
 }
 
 const metadata = ({ key, label }) => ({ key, label, source: sourceFor(key) });
@@ -160,9 +171,11 @@ function collect(feed, items, cards, volumes) {
   const known = new Map([...current].filter(([, item]) => !item.monitor?.group));
   for (const item of items) if (!known.has(item.key)) known.set(item.key, current.get(item.key) ?? item);
   return {
+    snapshotAt: feed.at,
     selected: items.map(x => x.key),
     available: [...known.values()].map(item => ({
       ...metadata(item), ...(item.monitor?.group ? { retainOnly: true } : {}),
+      ...(feed.state === 'fresh' && !current.has(item.key) ? { missing: true } : {}),
     })),
     checks: items.map(item => check(item, current.get(item.key), feed, cards, volumes, now)).sort((a,b) => rank[a.state]-rank[b.state]),
   };
@@ -188,6 +201,7 @@ function spool(directory, now) {
       !epoch(event.queuedAt) || event.queuedAt > now + 30_000) return { dir, ready: false };
   const result = readJson(join(dir, 'result.json'), 32768);
   const job = { id: event.id, key: event.key, state: 'queued' };
+  if (event.version === 2) job.queuedAt = event.queuedAt;
   if (result?.version === 1 && result.id === job.id) {
     if (result.state === 'failed') job.state = 'failed';
     if (result.state === 'completed' && typeof result.answer === 'string' && result.answer.trim() &&
@@ -218,8 +232,9 @@ export function registerAttention(api, directory, authenticate, getCards) {
     return { ...snapshot, checks, maxChecks: MAX_CHECKS, agentAvailable: worker.ready === true, job: worker.job ?? null };
   };
   api.get('/attention', { preHandler }, async (request, reply) => {
-    const feed = await discovery(directory);
-    const items = selected(directory);
+    const snapshot = await readDiscovery(directory);
+    const { feed } = snapshot;
+    const items = syncWatchlist(directory, snapshot);
     if (!items) return reply.code(503).send({ error: 'Unable to read watchlist.' });
     return view(request, reply, feed, items);
   });
@@ -230,9 +245,9 @@ export function registerAttention(api, directory, authenticate, getCards) {
       return reply.code(400).send({ error: 'Invalid watchlist.' });
     const match = request.headers['if-match'];
     if (match === undefined) return reply.code(428).send({ error: 'Reload Lumo before saving the watchlist.' });
-    const feed = await discovery(directory);
-    // Compare and publish synchronously on the single Lumo instance.
-    const prior = selected(directory);
+    const snapshot = await readDiscovery(directory);
+    const { feed } = snapshot;
+    const prior = syncWatchlist(directory, snapshot);
     if (!prior) return reply.code(503).send({ error: 'Unable to read watchlist.' });
     if (match !== watchTag(prior.map(item => item.key)))
       return reply.code(412).send({ error: 'The saved watchlist changed. Reload the saved selection before saving again.' });
@@ -252,10 +267,11 @@ export function registerAttention(api, directory, authenticate, getCards) {
     if (Object.keys(body).some(field => !['key', 'message', 'context', 'contextTag'].includes(field)))
       return reply.code(400).send({ error: 'Unexpected question fields.' });
     const { key, message, context } = body;
-    const { feed, identity } = await readDiscovery(directory);
+    const snapshot = await readDiscovery(directory);
+    const { feed, identity } = snapshot;
     // Nothing may yield after the final selection or spool read. Competing
     // sends and watchlist saves share this synchronous admission boundary.
-    const items = selected(directory);
+    const items = syncWatchlist(directory, snapshot);
     if (!items) return reply.code(503).send({ error: 'Unable to read watchlist.' });
     const item = items.find(item => item.key === key);
     if (!item) return reply.code(404).send({ error: 'Check not in the watchlist.' });
@@ -285,6 +301,6 @@ export function registerAttention(api, directory, authenticate, getCards) {
       return freshSnapshot(feed.at, publishAt) && previewAt(publishAt) === preview;
     });
     if (!published) return changed();
-    return reply.code(202).send({ job: { id, key, state: 'queued' } });
+    return reply.code(202).send({ job: { id, key, state: 'queued', queuedAt: now } });
   });
 }

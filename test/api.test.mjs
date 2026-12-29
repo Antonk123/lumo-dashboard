@@ -212,6 +212,41 @@ test('attention is private and opt-in; its watchlist survives restart independen
   assert.equal((await f.get('dashboard?layout=3', owner)).body, dashboard);
 });
 
+test('only a complete, fresh Kuma inventory prunes deleted monitors and invalidates open editors', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const read = () => f.get('attention', cookie);
+  const selected = ['disk:v1', 'monitor:m1', 'backup', 'monitor:paused'];
+  await watchFeed(f, { monitors: [watchMonitor, { ...watchMonitor, id: 'paused', name: 'Paused' }] });
+  const saved = await watchSave(f, cookie, selected);
+  const inventory = { complete: true, ids: ['paused'] };
+  for (const data of [
+    { monitors: [] },
+    { monitors: [], monitorInventory: { ...inventory, complete: false } },
+    { monitors: [], monitorInventory: { ...inventory, ids: ['paused', 'paused'] } },
+    { monitors: [], monitorInventory: { ...inventory, ids: [null] } },
+    { monitors: [], monitorInventory: { ...inventory, ids: Array.from({ length: 1025 }, (_, i) => 'm' + i) } },
+    { monitors: [], monitorInventory: inventory, at: Date.now() - 600000 },
+    { monitors: null, monitorInventory: inventory },
+    { monitors: [{}], monitorInventory: inventory },
+    { monitors: [watchMonitor], monitorInventory: inventory },
+    { monitors: [], monitorInventory: { ...inventory, ids: ['paused', 'm1'] } },
+  ]) {
+    await watchFeed(f, data);
+    assert.deepEqual((await read()).json().selected, selected);
+  }
+  await watchFeed(f, { monitors: [], monitorInventory: inventory });
+  denied(await f.send('attention', { selected }, { cookie, 'if-match': saved.headers.etag }), 412);
+  const pruned = await read();
+  assert.notEqual(pruned.headers.etag, saved.headers.etag);
+  assert.deepEqual(pruned.json().selected, ['disk:v1', 'backup', 'monitor:paused']);
+  assert.ok(!pruned.json().available.some(item => item.key === 'monitor:m1'));
+  await watchFeed(f, { monitors: [], monitorInventory: { complete: true, ids: [] } });
+  assert.deepEqual((await read()).json().selected, ['disk:v1', 'backup']);
+  await f.restart();
+  await watchFeed(f);
+  assert.deepEqual((await read()).json().selected, ['disk:v1', 'backup']);
+});
+
 test('attention separates stale and missing observations from failures and does not lose watchlist IDs', async t => {
   const f = await fixture(t), cookie = cookieOf(await f.setup());
   await watchFeed(f);
@@ -226,8 +261,12 @@ test('attention separates stale and missing observations from failures and does 
     assert.match(shareContext, /State: Stale\nLast snapshot at: /);
     assert.doesNotMatch(shareContext, /Observed at|Error:|jobs failed|% free/);
   }
-  await watchFeed(f, { monitors: [], disks: [], stats: {} });
+  const snapshotAt = Date.now();
+  await watchFeed(f, { at: snapshotAt, monitors: [], disks: [], stats: {} });
   const missing = (await f.get('attention', cookie)).json();
+  assert.equal(missing.snapshotAt, snapshotAt);
+  assert.equal(missing.available.find(item => item.key === 'monitor:m1').missing, true);
+  assert.equal(stale.available.some(item => item.missing), false);
   assert.deepEqual(missing.checks.map(c=>c.state), ['unknown','unknown','unknown']);
   assert.equal(missing.checks[0].at, null);
   for (const { shareContext } of missing.checks) {
@@ -466,6 +505,7 @@ test('attention Hermes requires active local worker, owner and a watched check; 
   assert.equal(event.version, 2);
   assert.equal(event.generation, generation);
   assert.equal(event.id, job.id);
+  assert.equal(event.queuedAt, job.queuedAt);
   assert.equal(event.message, `${shareContext}\n\nQuestion:\n${request.message}`);
   assert.ok(!event.message.includes(contextTag));
   assert.ok(!event.message.includes(request.key));

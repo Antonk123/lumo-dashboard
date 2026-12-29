@@ -53,12 +53,13 @@ const checks = [
   { key: 'disk:media2', label: 'MEDIA2', source: 'Storage collector', state: 'warning', summary: '7% free · 1.12 TB remaining', at: date, url: null },
   { key: 'monitor:plex', label: 'Plex · Main', source: 'Uptime Kuma', state: 'down', summary: 'Monitor did not get a response', at: date, url: 'https://kuma.example.test/status' },
   { key: 'backup', label: 'Nightly backups', source: 'Proxmox Backup Server', state: 'warning', summary: '1 recent backup job failed', at: date - 60000, url: null },
-  { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', summary: 'No data yet', at: null, url: 'javascript:alert(1)' },
+  { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', missing: true, summary: 'No reading in the current snapshot', at: null, url: 'javascript:alert(1)' },
 ];
 const alertContext = {
   'monitor:plex': 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Down\nError: HTTP 503',
   'disk:media2': 'Alert: MEDIA2\nSource: Storage collector\nStatus: Warning\nFree space: 7%',
 };
+checks[2].observedAt = date - 60000;
 checks[2].diagnostic = { kind: 'http_status', status: 503 };
 let selected = checks.slice(0, 4).map(({ key }) => key);
 let agentAvailable = true;
@@ -68,9 +69,10 @@ const previewTag = (key, context) => JSON.stringify([key, context]); // Opaque t
 const contextFor = check => alertContext[check.key] ?? `Alert: ${check.label}\nStatus: ${check.state}`;
 const view = () => ({
   selected,
+  snapshotAt: date,
   maxChecks: 24,
   available: checks.filter(item => !item.retainOnly || selected.includes(item.key))
-    .map(({ key, label, source, retainOnly }) => ({ key, label, source, retainOnly })),
+    .map(({ key, label, source, retainOnly, missing }) => ({ key, label, source, retainOnly, missing })),
   checks: checks.filter(({ key }) => selected.includes(key)).map(check => ({
     ...check, shareContext: contextFor(check), contextTag: previewTag(check.key, contextFor(check)),
   })),
@@ -87,7 +89,7 @@ try {
   let reads = 0;
   let holdNextGet;
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.clock.install();
+  await page.clock.install({ time: new Date(date + 120000) });
   await page.route('**/*', async (route) => {
     const { pathname, origin } = new URL(route.request().url());
     if (origin !== 'http://attention.test') return route.abort();
@@ -146,7 +148,7 @@ try {
   await button('Open watchlist', strip).focus();
   await page.keyboard.press('Enter');
   const watch = dialog('Watchlist');
-  await visible(watch.getByText('Uptime Kuma · 18:41').first());
+  await visible(watch.getByText('Uptime Kuma · Snapshot 2 min ago').first());
   assert.deepEqual(await watch.getByRole('button', { name: /^Inspect / }).evaluateAll((buttons) => buttons.map((item) => item.getAttribute('aria-label'))), [
     'Inspect Plex · Main', 'Inspect MEDIA2', 'Inspect Nightly backups', 'Inspect Home Assistant',
   ]);
@@ -155,6 +157,9 @@ try {
   await button('Inspect Plex · Main', watch).click();
   const detail = dialog('Plex · Main');
   await visible(detail.getByText('Snapshot time', { exact: true }));
+  assert.deepEqual(await detail.locator('time').evaluateAll(nodes => nodes.map(el => el.dateTime)),
+    [new Date(date - 60000).toISOString(), new Date(date).toISOString()]);
+  await visible(detail.getByText(/3 min ago · 27 Dec/));
   assert.equal(await detail.getByRole('link', { name: 'Open Uptime Kuma' }).getAttribute('href'), checks[2].url);
   await page.keyboard.press('Escape');
   await detail.waitFor({ state: 'hidden' });
@@ -191,13 +196,17 @@ try {
   assert.equal(await watch.getByText('5 selected checks', { exact: true }).count(), 1, 'a stale GET must not replace the PUT response');
   await button('Inspect Jellyfin · Lab', watch).click();
   const noData = dialog('Jellyfin · Lab');
-  await visible(noData.getByText('No sample yet', { exact: true }));
+  await visible(noData.getByText('No current reading', { exact: true }));
+  await visible(noData.getByText(/If the monitor was removed/));
+  await visible(noData.getByText(/2 min ago · 27 Dec/));
+  assert.equal(await noData.getByText('Down', { exact: true }).count(), 0);
   assert.equal(await noData.getByRole('link').count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS: editor cancel/save, preserve draft during refresh, discard stale GET, reject unsafe source link');
 
-  await button('Back to watchlist', noData).click();
-  await button('Edit watchlist', watch).click();
+  await button('Edit watchlist', noData).click();
+  await visible(edit.getByText('Uptime Kuma · missing from snapshot'));
+  assert.ok(await lab.isChecked());
   const startingTag = tag();
   const home = edit.getByRole('checkbox', { name: /Home Assistant/ });
   await lab.uncheck();
@@ -295,8 +304,10 @@ try {
   };
   // HTML in a reply must stay text, not markup or a link.
   const answer = '<strong>Check the monitor history.</strong>\nhttps://not-a-link.example.test/';
-  await refresh(() => { job = { ...job, state: 'completed', answer }; });
-  await visible(detail.getByText('Hermes analysis completed', { exact: true }));
+  await refresh(() => { job = { ...job, state: 'completed', queuedAt: date - 3600000, answer }; });
+  await visible(detail.getByText('Previous Hermes analysis', { exact: true }));
+  await visible(detail.getByText(/Requested 1 hr ago/));
+  await visible(detail.getByText(/does not confirm current status/));
   const plain = detail.getByText(answer, { exact: true });
   assert.equal(await plain.textContent(), answer);
   assert.equal(await plain.locator('a, strong').count(), 0);
@@ -330,7 +341,7 @@ try {
 
   await refresh(() => {
     selected = selected.filter(key => key !== checks[2].key);
-    job = { ...job, state: 'completed', answer };
+    job = { ...job, state: 'completed', queuedAt: date - 3600000, answer };
   });
   await button('View Hermes request', watch).click();
   const result = dialog('Hermes request');
@@ -369,13 +380,14 @@ try {
     stale.label = 'An unusually long monitor label that must wrap nicely in the sheet';
     stale.summary = 'No fresh discovery snapshot';
     delete stale.diagnostic;
+    delete stale.observedAt;
     alertContext[stale.key] = 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Reading is not fresh';
   });
   const unconfirmed = strip.getByText('Status unconfirmed', { exact: true });
   await visible(unconfirmed);
   assert.ok(await unconfirmed.evaluate((element) => element.scrollWidth <= element.clientWidth), 'narrow strip should not clip the headline');
   await button('Open watchlist', strip).click();
-  await visible(watch.getByText('Uptime Kuma · Last sample 18:41'));
+  await visible(button(`Inspect ${stale.label}`, watch).getByText(/Uptime Kuma · Snapshot/));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   const row = button(`Inspect ${stale.label}`, watch);
   await visible(row.getByText('Stale data', { exact: true }).last());

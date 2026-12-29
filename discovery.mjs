@@ -273,6 +273,18 @@ export function discoveryIsCurrent(directory, identity) {
   }
 }
 
+// A telemetry sample can omit paused monitors or even an entire unavailable source.
+// Only an explicit, complete inventory from the same snapshot authorizes removals.
+function monitorInventory(data, feed) {
+  const inventory = data.monitorInventory;
+  if (feed.state !== 'fresh' || inventory?.complete !== true || !Array.isArray(inventory.ids) ||
+      inventory.ids.length > 1024 || !inventory.ids.every(identifier) ||
+      !Array.isArray(data.monitors) || data.monitors.length !== feed.monitors.length) return null;
+  const ids = new Set(inventory.ids);
+  if (ids.size !== inventory.ids.length || !feed.monitors.every(m => ids.has(m.id))) return null;
+  return ids;
+}
+
 export async function readDiscovery(directory) {
   try {
     const file = await open(snapshotPath(directory), fs.O_RDONLY | fs.O_NOFOLLOW | fs.O_NONBLOCK);
@@ -288,8 +300,9 @@ export async function readDiscovery(directory) {
         pos += bytesRead;
       }
       if (!sameFile(identity, await file.stat({ bigint: true }))) return { feed: empty('invalid') };
-      const feed = snapshot(JSON.parse(buf.toString('utf8')), reviewedNames(directory).monitors);
-      return feed.state === 'invalid' ? { feed } : { feed, identity };
+      const data = JSON.parse(buf.toString('utf8'));
+      const feed = snapshot(data, reviewedNames(directory).monitors);
+      return feed.state === 'invalid' ? { feed } : { feed, identity, inventory: monitorInventory(data, feed) };
     } finally {
       await file.close();
     }

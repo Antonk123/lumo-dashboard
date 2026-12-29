@@ -4,11 +4,11 @@ import { api, ApiError, message, safeUrl } from './model';
 import './attention.css';
 
 type CheckState = 'down' | 'warning' | 'stale' | 'unknown' | 'ok';
-type CheckOption = { key: string; label: string; source: string; retainOnly?: boolean };
+type CheckOption = { key: string; label: string; source: string; retainOnly?: boolean; missing?: boolean };
 type Diagnostic = { kind: 'http_status'; status: number } | { kind: 'timeout' | 'dns' | 'tls' | 'refused' };
-type Check = CheckOption & { state: CheckState; summary: string; at: number | null; url: string | null; shareContext?: string; contextTag?: string; diagnostic?: Diagnostic };
-type Job = { id: string; key: string; state: 'queued' | 'completed' | 'failed'; answer?: string };
-type View = { selected: string[]; available: CheckOption[]; maxChecks?: number; checks: Check[]; agentAvailable: boolean; job: Job | null };
+type Check = CheckOption & { state: CheckState; summary: string; observedAt?: number; at: number | null; url: string | null; shareContext?: string; contextTag?: string; diagnostic?: Diagnostic };
+type Job = { queuedAt?: number; id: string; key: string; state: 'queued' | 'completed' | 'failed'; answer?: string };
+type View = { snapshotAt?: number | null; selected: string[]; available: CheckOption[]; maxChecks?: number; checks: Check[]; agentAvailable: boolean; job: Job | null };
 type Snapshot = View & { tag: string };
 type Draft = Pick<Snapshot, 'selected' | 'available' | 'tag'> & { maxChecks: number };
 type Panel = { kind: 'list' | 'edit' | 'result' } | { kind: 'detail' | 'confirm'; key: string };
@@ -74,7 +74,7 @@ const states = {
   down: { label: 'Down', rank: 0 },
   warning: { label: 'Warning', rank: 1 },
   stale: { label: 'Stale data', rank: 2 },
-  unknown: { label: 'No data', rank: 3 },
+  unknown: { label: 'Unknown', rank: 3 },
   ok: { label: 'OK', rank: 4 },
 } satisfies Record<CheckState, { label: string; rank: number }>;
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -84,8 +84,11 @@ const timestamp = new Intl.DateTimeFormat('en-GB', {
 const countLabel = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 function CheckTime({ at, full = false }: { at: number | null; full?: boolean }) {
-  if (at === null) return <>No sample yet</>;
-  return <time dateTime={new Date(at).toISOString()}>{(full ? timestamp : clock).format(at)}</time>;
+  if (at === null) return <>Unavailable</>;
+  const minutes = Math.floor((Date.now() - at) / 60_000);
+  const age = minutes < 1 ? 'just now' : minutes < 60 ? minutes + ' min ago'
+    : minutes < 1440 ? Math.floor(minutes / 60) + ' hr ago' : Math.floor(minutes / 1440) + ' d ago';
+  return <time dateTime={new Date(at).toISOString()}>{age}{full && <> · {timestamp.format(at)}</>}</time>;
 }
 
 function headline(view: View | null, sorted: Check[], error: string) {
@@ -115,7 +118,7 @@ function headline(view: View | null, sorted: Check[], error: string) {
   const latest = Math.max(...sorted.map(({ at }) => at ?? 0));
   return {
     title: 'All selected checks OK', state: 'ok',
-    summary: `${sorted.length} checked${latest ? ` · latest sample ${clock.format(latest)}` : ''}`,
+    summary: `${sorted.length} checked${latest ? ` · latest snapshot ${clock.format(latest)}` : ''}`,
   } as const;
 }
 
@@ -132,7 +135,8 @@ function CheckIcon({ source }: { source: string }) {
   return <Icon className="attention-check-icon" aria-hidden="true" />;
 }
 
-function CheckRow({ check, inspect }: { check: Check; inspect: () => void }) {
+function CheckRow({ check, inspect, snapshotAt }: { check: Check; inspect: () => void; snapshotAt: number | null }) {
+  const at = check.observedAt ?? check.at ?? snapshotAt;
   const description = useId();
   return (
     <li>
@@ -142,7 +146,9 @@ function CheckRow({ check, inspect }: { check: Check; inspect: () => void }) {
           <strong>{check.label}</strong>
           <span id={description} className="attention-row-description">
             <small>{check.summary}</small>
-            <small>{check.source} · {check.state === 'stale' && check.at !== null ? 'Last sample ' : ''}<CheckTime at={check.at} /></small>
+            <small>{check.source} · {at === null ? 'No snapshot' : <>
+              {check.observedAt ? 'Observed' : 'Snapshot'} <CheckTime at={at} />
+            </>}</small>
             <span className="attention-visually-hidden">{states[check.state].label}</span>
           </span>
         </span>
@@ -158,7 +164,7 @@ function HermesResult({ job, name, inspect }: { job: Job; name?: string; inspect
     queued: ['Hermes request queued', inspect
       ? 'Queued in Lumo. Open this request to read the analysis when it is ready.'
       : 'Queued in Lumo. Not yet confirmed by Hermes. The analysis will appear here. Reopen it from Watchlist → View Hermes request.'],
-    completed: ['Hermes analysis completed', ''],
+    completed: ['Previous Hermes analysis', 'This earlier reply does not confirm current status.'],
     failed: ['Hermes analysis failed', 'No analysis was returned. You can try again when Hermes is available.'],
   }[job.state];
   return (
@@ -166,6 +172,7 @@ function HermesResult({ job, name, inspect }: { job: Job; name?: string; inspect
       <div role="status">
         <strong>{title}</strong>
         {name && <p>{name}</p>}
+        {job.queuedAt && <p>Requested <CheckTime at={job.queuedAt} full /></p>}
         {note && <p>{note}</p>}
       </div>
       {inspect ? <button type="button" className="attention-result-link" onClick={inspect}>View Hermes request<ChevronRight aria-hidden="true" /></button>
@@ -353,6 +360,9 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
   const head = headline(view, rows, error);
   const check = panel && 'key' in panel ? rows.find(({ key }) => key === panel.key) : undefined;
   const url = check?.url ? safeUrl(check.url) : null;
+  const snapshotAt = view?.snapshotAt ?? check?.at ?? null;
+  const missingMonitor = check?.source === 'Uptime Kuma' && check.state === 'unknown' &&
+    view?.available.some(item => item.key === check.key && item.missing);
   const job = view?.job;
   const latestCheck = job && rows.find(({ key }) => key === job.key);
   const jobName = latestCheck?.label ?? view?.available.find(({ key }) => key === job?.key)?.label;
@@ -448,11 +458,12 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
               <p>Only selected checks can appear in Needs attention. This does not change monitors, widget settings or notifications.</p>
               {draft.available.length ? (
                 <ul className="attention-rows">
-                  {draft.available.map(({ key, label, source, retainOnly }) => (
+                  {draft.available.map(({ key, label, source, retainOnly, missing }) => (
                     <li key={key}>
                       <label className="attention-row attention-option">
                         <CheckIcon source={source} />
-                        <span className="attention-row-info"><strong>{label}</strong><small>{retainOnly ? 'Kuma group · keep or remove' : source}</small></span>
+                        <span className="attention-row-info"><strong>{label}</strong><small>{retainOnly ? 'Kuma group · keep or remove'
+                          : missing ? source + ' · missing from snapshot' : source}</small></span>
                         <input type="checkbox" checked={draft.selected.includes(key)} disabled={busy || (atLimit && !draft.selected.includes(key))}
                           onChange={({ currentTarget: { checked } }) => setDraft((current) => current && ({
                             ...current,
@@ -498,10 +509,23 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
                 <h3>{check.summary}</h3>
                 <Badge state={check.state} />
               </div>
+              {error && <p role="alert">Refresh failed. Showing the last received status.</p>}
               <dl className="attention-facts">
                 <div><dt>Source</dt><dd>{check.source}</dd></div>
-                <div><dt>{check.state === 'stale' ? 'Last received' : 'Snapshot time'}</dt><dd><CheckTime at={check.at} full /></dd></div>
+                {check.source === 'Uptime Kuma' && <div><dt>Observation</dt><dd>
+                  {check.observedAt != null ? <CheckTime at={check.observedAt} full />
+                    : check.at === null || check.state === 'stale' ? 'No current reading' : 'Time unavailable'}
+                </dd></div>}
+                <div><dt>Snapshot time</dt><dd><CheckTime at={snapshotAt} full /></dd></div>
               </dl>
+              {missingMonitor ? (
+                <>
+                  <p>Check whether the monitor is paused in Uptime Kuma. If the monitor was removed, Lumo will clear it when a complete inventory arrives.</p>
+                  <button type="button" className="attention-link" onClick={openEditor}><Settings2 aria-hidden="true" />Edit watchlist</button>
+                </>
+              ) : check.state === 'stale' || snapshotAt === null ? (
+                <p>Check the discovery collector and wait for a fresh snapshot.</p>
+              ) : check.state === 'unknown' && <p>Check the latest readings in {check.source} or review your watchlist selection.</p>}
               {url && <a className="attention-link" href={url} target="_blank" rel="noopener noreferrer">Open {check.source}<ArrowUpRight aria-hidden="true" /></a>}
               {job?.key === check.key && <HermesResult job={job} />}
               {agentReason && <p id={agentHint} className="attention-agent-hint">{agentReason}</p>}
@@ -517,7 +541,7 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
                 inspect={() => latestCheck ? inspect(latestCheck.key) : setPanel({ kind: 'result' })} />}
               {rows.length ? (
                 <ul className="attention-rows">
-                  {rows.map((row) => <CheckRow key={row.key} check={row} inspect={() => inspect(row.key)} />)}
+                  {rows.map((row) => <CheckRow key={row.key} check={row} snapshotAt={snapshotAt} inspect={() => inspect(row.key)} />)}
                 </ul>
               ) : view && <p>{view.selected.length ? 'No readings are available yet.' : 'Your dashboard stays quiet until you choose a check.'}</p>}
             </>
