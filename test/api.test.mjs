@@ -280,6 +280,21 @@ test('attention separates stale and missing observations from failures and does 
   assert.match(next.checks.find(c=>c.key==='disk:v1').shareContext, /0% free; warns below 15%/);
 });
 
+test('storage alerts and their shared text stay on the same side of the warning threshold', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  await watchFeed(f);
+  await watchSave(f, cookie, ['disk:v1']);
+  for (const [free, state, display] of [
+    [1, 'warning', '<0.01%'], [14960, 'warning', '14.96%'], [14999, 'warning', '<15%'], [15000, 'ok', '15%'],
+  ]) {
+    await watchFeed(f, { disks: [{ ...watchDisk, free, total: 100000 }] });
+    const [disk] = (await f.get('attention', cookie)).json().checks;
+    assert.equal(disk.state, state);
+    assert.equal(disk.summary, `${display} free · warns below 15%`);
+    assert.ok(disk.shareContext.includes(`Storage: ${display} free; warns below 15%`));
+  }
+});
+
 test('attention share context never uses a raw display name or check identifier', async t => {
   const f = await fixture(t), cookie = cookieOf(await f.setup());
   const names = [

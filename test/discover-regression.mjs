@@ -117,6 +117,36 @@ async function holdDiscovery(page) {
   };
 }
 
+test('import explains identical names and distinguishes an already imported file', async (t) => {
+  const f = await fixture(t);
+  await f.button('Filter: NPM').click();
+  assert.equal(await f.row(queue.name).count(), 0);
+  const upload = async (hosts) => {
+    await f.button('Import Homepage').click();
+    await f.page.getByLabel('Homepage file').setInputFiles({
+      name: 'services.yaml',
+      mimeType: 'application/yaml',
+      buffer: Buffer.from('- Tools:\n' + hosts.map((host) =>
+        `    - Service:\n        href: https://${host}.example.test/\n`
+      ).join('')),
+    });
+  };
+  await upload(['east', 'west']);
+  const rows = f.row('Service');
+  await rows.nth(1).waitFor();
+  assert.match(await f.modal.getByRole('status').innerText(), /2 new links/);
+  for (const [i, host] of ['east', 'west'].entries()) {
+    assert.ok((await rows.nth(i).getAttribute('aria-description')).includes(`https://${host}.example.test/`));
+  }
+  await rows.nth(1).click();
+  await f.apply(1);
+  assert.equal((await f.readApps())[0].url, 'https://west.example.test/');
+  await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await upload(['west']);
+  await f.modal.getByText('All importable links are already on your dashboard.').waitFor();
+  assert.equal(await rows.count(), 0);
+});
+
 test('switching from Suggested to an empty import tab cannot write a hidden shortcut', async (t) => {
   const f = await fixture(t);
   await f.row(plex.name).click();

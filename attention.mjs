@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { closeSync, constants, fsyncSync, lstatSync, openSync, renameSync,
   unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { storageSpace } from './src/storage.mjs';
 import { discoveryIsCurrent, freshObservation, freshSnapshot, readDiscovery, readJson,
   reviewedNames } from './discovery.mjs';
 
@@ -118,7 +119,6 @@ function shareContext(check, modelLabel, details, now) {
   return lines.join('\n');
 }
 
-const pct = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 function storageWarning(cards, id) {
   const matching = cards?.find(card => card.type === 'storage' && card.drives?.some(slot => slot.id === id));
   return matching?.threshold ?? 15;
@@ -148,9 +148,9 @@ function check(item, actual, feed, cards, volumes, now) {
   if (actual.disk) {
     const { id, free, total } = actual.disk;
     const limit = storageWarning(cards, id);
-    const ratio = 100 * (free / total);
-    const freePercent = `${pct.format(ratio)}% free`;
-    return withStatus(ratio < limit ? 'warning' : 'ok', `${freePercent} · warns below ${limit}%`,
+    const { low, display } = storageSpace(free, total, limit);
+    const freePercent = `${display} free`;
+    return withStatus(low ? 'warning' : 'ok', `${freePercent} · warns below ${limit}%`,
       { details: `Storage: ${freePercent}; warns below ${limit}%` });
   }
   const { backupOk: ok, backupFailed: failed } = feed.stats;

@@ -54,6 +54,7 @@ test('Cluster averages only measured online nodes and never reports partial gues
 test('Auto storage includes local first, custom storage keeps order, names and unavailable slots', () => {
   const metrics = { free: 0, total: 100 };
   const disks = ['a', 'b', 'c'].map((id) => ({ id, name: id.toUpperCase(), free: 149, total: 1000 }));
+  assert.deepEqual(deck.driveReadings({ drives: [] }, metrics, disks), []);
   const auto = deck.driveReadings({}, metrics, disks);
   assert.deepEqual(
     auto.map((d) => d.id),
