@@ -149,7 +149,7 @@ function CheckRow({ check, inspect, snapshotAt }: { check: Check; inspect: () =>
             <small>{check.source} · {at === null ? 'No snapshot' : <>
               {check.observedAt ? 'Observed' : 'Snapshot'} <CheckTime at={at} />
             </>}</small>
-            <span className="attention-visually-hidden">{states[check.state].label}</span>
+            <span className="visually-hidden">{states[check.state].label}</span>
           </span>
         </span>
         <span aria-hidden="true"><Badge state={check.state} /></span>
@@ -437,7 +437,7 @@ export function Attention({ active = true, settingsRequest = 0, onInitialLoadErr
         <button type="button" className="attention-open" aria-label="Open watchlist" aria-describedby={'count' in head ? `${description} ${count}` : description} aria-haspopup="dialog"
           onClick={(event) => { opener.current = event.currentTarget; openList(); }}>
           <Mark state={head.state} />
-          <span className="attention-strip-copy" id={description}><strong>{head.title}</strong><small>{head.summary}</small></span>
+          <span className="attention-strip-copy" id={description}><strong aria-live="polite">{head.title}</strong><small>{head.summary}</small></span>
           {'count' in head && <span id={count} className="attention-count">{head.count}</span>}
           <ChevronRight className="attention-chevron" aria-hidden="true" />
         </button>

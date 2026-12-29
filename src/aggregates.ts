@@ -1,3 +1,4 @@
+import { storageSpace } from './storage.mjs';
 import type { Card, Monitor, NodeStat, WidgetProps } from './studio';
 
 export function availability(card: Card, monitors: Monitor[] = []) {
@@ -45,15 +46,14 @@ export function driveReadings(
 ) {
   const local = { id: 'local', name: 'Data volume', free: metrics?.free, total: metrics?.total };
   const choices = [local, ...disks];
-  const selected = card.drives?.length
-    ? card.drives
-    : choices.slice(0, 3).map(({ id }) => ({ id, label: '' }));
+  // An explicit empty draft has no readings. Only Automatic omits drives.
+  const selected = card.drives ?? choices.slice(0, 3).map(({ id }) => ({ id, label: '' }));
   return selected.map(({ id, label }) => {
     const disk = choices.find((d) => d.id === id);
     const { free, total, name } = disk ?? {};
-    const percent =
-      free != null && total && total > 0 && free >= 0 && free <= total ? (100 * free) / total : null;
-    const low = percent !== null && percent < (card.threshold ?? 15);
-    return { id, label: label || name || 'Unavailable', name, free, total, percent, low };
+    const space = free != null && total && total > 0 && free >= 0 && free <= total
+      ? storageSpace(free, total, card.threshold ?? 15)
+      : { percent: null, low: false, display: '—' };
+    return { id, label: label || name || 'Unavailable', name, free, total, ...space };
   });
 }

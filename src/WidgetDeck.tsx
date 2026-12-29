@@ -448,6 +448,12 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
     type === 'apps' || type === 'favorites'
       ? { label: 'View ' + name.toLowerCase(), run: () => board.navigate(type) }
       : undefined;
+  const showNote = card.size !== 'small' || issue || emptyReason;
+  const description = [
+    value == null ? 'No data' : [value, unit].filter((v) => v != null).join(' '),
+    showNote && note !== 'No data' ? note : null,
+    card.size === 'large' ? extra || updated : null,
+  ].filter(Boolean).join(' · ');
   const amount = (
     <strong>
       {value ?? '—'}
@@ -466,13 +472,13 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
       data-size={card.size}
       data-issue={issue || undefined}
     >
-      <button className="wd-body" aria-label={'View ' + title} onClick={() => setOpen(true)}>
+      <button className="wd-body" aria-label={'View ' + title} aria-description={description} onClick={() => setOpen(true)}>
         <span className="wd-cap">
           <Icon />
           <b>{title}</b>
         </span>
         {amount}
-        {(card.size !== 'small' || issue || emptyReason) && (
+        {showNote && (
           <small className={emptyReason ? 'wd-empty-reason' : undefined}>{note}</small>
         )}
         {card.size !== 'small' && chart}
@@ -566,6 +572,7 @@ function StorageTile(item: Item) {
             data-low={d.low || undefined}
             onClick={() => select(d.id)}
             aria-label={'View ' + d.label + (d.low ? ' · Low space' : '')}
+            aria-description={d.free == null || d.percent == null ? 'No data' : capacity(d.free) + ' free · ' + d.display}
           >
             <b>{d.label}</b>
             {d.low && <small className="wd-warning">Low space</small>}
@@ -577,7 +584,7 @@ function StorageTile(item: Item) {
                   {capacity(d.free!)}{' '}
                   {card.size !== 'small' && (
                     <small>
-                      {disks.length === 1 && `free of ${capacity(d.total!)} `}· {Math.round(d.percent)}%
+                      {disks.length === 1 && `free of ${capacity(d.total!)} `}· {d.display}
                     </small>
                   )}
                 </span>
@@ -614,7 +621,7 @@ function StorageTile(item: Item) {
           )}
           <Facts
             rows={[
-              ['Free space', reading(disk?.percent, '%')],
+              ['Free space', disk?.display ?? '—'],
               ['Capacity', disk?.total ? capacity(disk.total) : null],
               ['Warning below', `${card.threshold ?? 15}%`],
             ]}
@@ -659,7 +666,7 @@ function ClusterTile(item: Item) {
       data-size={card.size}
       data-issue={issue || undefined}
     >
-      <button className="wd-body" aria-label={'View ' + title} onClick={open}>
+      <button className="wd-body" aria-label={'View ' + title} aria-description={summary + ' · ' + quorum} onClick={open}>
         <span className="wd-cap">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path fill="currentColor" d={siProxmox.path} />

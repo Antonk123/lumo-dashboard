@@ -51,6 +51,9 @@ export function suggested(feed: Feed | null, existing: Entry[]) {
   const known = new Set(existing.map((a) => keyFor(a.url)));
   return (feed?.apps ?? []).filter((a) => !known.has(keyFor(a.url)));
 }
+const sourceName = (source: string) =>
+  source === 'Proxy' ? 'NPM' : source === 'Homepage' ? 'Homepage links' : source;
+
 function homepageRows(root: unknown) {
   const apps: Candidate[] = [];
   const walk = (groups: unknown, category: string, depth: number) => {
@@ -182,11 +185,7 @@ export function Discover({
         }),
       );
       setFiles(list);
-      setMessage(
-        list.length
-          ? 'Only named links are shown. Existing URLs and duplicates are hidden.'
-          : 'No importable links found. Check the file format and links.',
-      );
+      if (!list.length) setMessage('No importable links found. Check the file format and links.');
     } catch {
       setMessage('Could not read this file. Use services.yaml under 512 KB without aliases.');
     } finally {
@@ -250,7 +249,13 @@ export function Discover({
               }}
             />
           </label>
-          {message && <small>{message}</small>}
+          <small role="status">
+            {loading ? 'Reading file…' : message || (files.length > 0 && (
+              all.length
+                ? `${all.length} new ${all.length === 1 ? 'link' : 'links'}. Existing URLs and duplicates are hidden.`
+                : 'All importable links are already on your dashboard.'
+            ))}
+          </small>
         </>
       ) : (
         <>
@@ -289,12 +294,12 @@ export function Discover({
             <div className="source-filter">
               {sources.map((s) => (
                 <button
-                  aria-label={'Filter: ' + s}
+                  aria-label={'Filter: ' + sourceName(s)}
                   key={s}
                   onClick={() => setFilter(s)}
                   aria-pressed={source === s}
                 >
-                  {s === 'Proxy' ? 'NPM' : s === 'Homepage' ? 'Homepage links' : s}
+                  {sourceName(s)}
                 </button>
               ))}
             </div>
@@ -323,6 +328,7 @@ export function Discover({
               type="button"
               className="candidate"
               aria-label={'Select ' + a.name}
+              aria-description={[a.category, a.url, description[flag], ...a.sources].join(' · ')}
               aria-pressed={on}
               disabled={reviewLocked}
               onClick={() => toggle(a)}

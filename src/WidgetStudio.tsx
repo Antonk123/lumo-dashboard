@@ -201,6 +201,7 @@ function Drives({ card, change, feed, metrics, readings }: SettingsProps & { rea
               key={id}
               className="ws-item"
               aria-label={'Add ' + driveName(id, name)}
+              aria-description={percent === null || free == null ? 'Unavailable' : capacity(free) + ' free'}
               disabled={selected.length >= 3}
               onClick={() => change({ drives: [...selected, { id }] })}
             >
@@ -246,6 +247,7 @@ function Target({ card, feed, change }: SettingsProps) {
             className="ws-item"
             aria-pressed={active}
             aria-label={name}
+            aria-description={detail}
             onClick={() => change({ target: id || undefined })}
           >
             <span>
@@ -302,6 +304,7 @@ function Monitors({ card, feed, change }: SettingsProps) {
               className="ws-item"
               aria-pressed={active}
               aria-label={'Monitor ' + name}
+              aria-description={title(state)}
               disabled={active ? selected.length > 129 : selected.length >= 128}
               onClick={() => toggle(id)}
             >
@@ -321,7 +324,7 @@ function Monitors({ card, feed, change }: SettingsProps) {
 function Settings(props: SettingsProps & Pick<StudioProps, 'preview'>) {
   const { card, change, feed, metrics } = props;
   const readings =
-    card.type === 'storage' && card.drives?.length !== 0 ? driveReadings(card, metrics, feed?.disks) : [];
+    card.type === 'storage' ? driveReadings(card, metrics, feed?.disks) : [];
   const [label] = library[card.type];
   return (
     <>
@@ -332,9 +335,13 @@ function Settings(props: SettingsProps & Pick<StudioProps, 'preview'>) {
         change={(size) => change({ size })}
       />
       <div className="ws-stage">
-        <div className="ws-preview" inert>
-          {props.preview(card)}
-        </div>
+        {card.drives?.length === 0 ? (
+          <p role="status">Choose a drive or use Automatic to preview storage.</p>
+        ) : (
+          <div className="ws-preview" inert>
+            {props.preview(card)}
+          </div>
+        )}
       </div>
       <label>
         Display name
@@ -513,14 +520,21 @@ function Editor({ cards, save, close, busy, admin, initialId, feed, metrics, pre
               {(Object.keys(library) as Kind[]).filter(allowed).map((type) => {
                 const [label, Icon, description, color] = library[type];
                 const count = draft.filter((c) => c.type === type).length;
+                const detail = count ? `${count} added · Add another` : description;
                 return (
-                  <button key={type} disabled={full} onClick={() => add(type)} aria-label={'Add ' + label}>
+                  <button
+                    key={type}
+                    disabled={full}
+                    onClick={() => add(type)}
+                    aria-label={'Add ' + label}
+                    aria-description={detail}
+                  >
                     <span className="between" style={{ color }}>
                       <Icon />
                       <Plus />
                     </span>
                     <b>{label}</b>
-                    <small>{count ? `${count} added · Add another` : description}</small>
+                    <small>{detail}</small>
                   </button>
                 );
               })}

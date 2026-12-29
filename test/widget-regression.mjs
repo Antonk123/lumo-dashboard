@@ -202,8 +202,9 @@ test('Storage keeps tiny positive capacities distinct from zero and preserves th
   await closeDetails();
 
   const scratch = button('View Scratch · Low space', storage);
-  assert.match(await scratch.innerText(), /5 KB/);
+  assert.match(await scratch.innerText(), /5 KB.*<0\.01%/s);
   await scratch.click();
+  assert.equal(await fact(dialog(), 'Free space').innerText(), '<0.01%');
   assert.match(await dialog().locator('.wd-facts').innerText(), /Capacity\s+1 GB/);
   await closeDetails();
 });
@@ -272,6 +273,25 @@ test('Downloads preserves real zeroes, including a queue reading without a rate'
     if (stats.downloadBps == null) assert.equal(await panel.locator('.wd-summary p').innerText(), '0 queued');
     await closeDetails();
   }
+});
+
+test('removing the last drive leaves an empty draft until Automatic is selected', async () => {
+  await feed(fresh);
+  await reload('fresh');
+  assert.match(await button('View Lumo', widget('system')).getAttribute('aria-description'), /Online/);
+  await click('Select drives for Storage');
+  for (const name of ['Pool', 'Cache', 'Scratch']) await studio('Remove ' + name);
+  const preview = dialog().locator('.ws-preview .wd-drives button');
+  const save = button('Save changes', dialog());
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(await preview.count(), 0);
+  await dialog().getByRole('status').filter({ hasText: /Choose a drive/ }).waitFor();
+  await studio('Automatic');
+  assert.equal(await preview.count(), 3);
+  assert.equal(await save.isEnabled(), true);
+  await studio('Cancel');
+  await dialog().waitFor({ state: 'hidden' });
+  assert.equal(await widget('storage').locator('[data-disk="Scratch"]').count(), 1);
 });
 
 test('all 16 widget types resize in the preview and after saving and reloading', async () => {

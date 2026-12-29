@@ -729,6 +729,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
     <>
       <div className={'sky ' + (home ? '' : 'short')} />
       <main className="wrap">
+        {!settings && <h1 className="visually-hidden">{home ? 'Dashboard' : page === 'favorites' ? 'Favorites' : 'All apps'}</h1>}
         <header>
           <button className="brand" onClick={() => go('home')}>
             {logo}
@@ -744,7 +745,7 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
             {loaded && <button className="settings-trigger" aria-label="Settings" aria-current={settings ? 'page' : undefined} onClick={() => go('settings')}>
               <Gear aria-hidden="true" /><span>Settings</span>
             </button>}
-            <button className="user" aria-label="Account" onClick={() => show('Account')}>
+            <button className="user" aria-label="Account" aria-description={user.username} onClick={() => show('Account')}>
               <span>{user.username.slice(0, 2).toUpperCase()}</span>
               <b>{user.username}</b>
               <ChevronDown />

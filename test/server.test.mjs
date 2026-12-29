@@ -4,6 +4,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import { randomBytes } from 'node:crypto';
 
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url)));
@@ -87,7 +88,15 @@ test('only dashboard PUT accepts up to 1 MiB for legacy upgrades and large v3 la
   const atLimit = JSON.stringify(full).padEnd(1024 * 1024);
   const saved = await put(atLimit, upgraded.headers.get('etag'));
   assert.equal(saved.status, 200);
-  assert.equal((await put(atLimit + ' ', saved.headers.get('etag'))).status, 413);
+  // Stream the extra byte so the server reads the full payload before rejecting it.
+  // With Content-Length the early 413 can reset the socket while fetch is still writing.
+  const oversized = await fetch(v3, {
+    method: 'PUT',
+    headers: { ...headers, 'if-match': saved.headers.get('etag') },
+    body: Readable.from([atLimit, ' ']),
+    duplex: 'half',
+  });
+  assert.equal(oversized.status, 413);
   assert.deepEqual(await (await fetch(v3, { headers })).json(), full);
 });
 
