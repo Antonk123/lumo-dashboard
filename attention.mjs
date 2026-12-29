@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { closeSync, constants, fstatSync, fsyncSync, lstatSync, openSync, readSync,
-  renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, lstatSync, openSync, renameSync,
+  unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { discovery, discoveryIsCurrent, freshObservation, freshSnapshot, readDiscovery } from './discovery.mjs';
+import { discovery, discoveryIsCurrent, freshObservation, freshSnapshot, readDiscovery, readJson,
+  reviewedNames } from './discovery.mjs';
 
 const WATCHLIST = 'attention-watchlist.json';
 const MAX_CHECKS = 24;
@@ -26,28 +27,6 @@ const validMessage = message => typeof message === 'string' && message.isWellFor
   !message.trimStart().startsWith('/') && !hermesDirective.test(message);
 // Telemetry, worker state, and catalogue labels refresh independently of the editor's saved keys.
 const watchTag = keys => '"' + createHash('sha256').update(JSON.stringify(keys)).digest('hex') + '"';
-
-// A small bounded file read: an absent file and malformed existing data are distinct.
-function readJson(path, limit = 16384) {
-  let fd;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const st = fstatSync(fd);
-    if (!st.isFile() || st.uid !== process.getuid() || st.nlink !== 1 || st.size > limit || (st.mode & 0o077)) return null;
-    const bytes = Buffer.alloc(st.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const n = readSync(fd, bytes, length, bytes.length - length, length);
-      if (!n) break;
-      length += n;
-    }
-    return length === st.size ? JSON.parse(bytes.subarray(0, length).toString('utf8')) : null;
-  } catch (e) {
-    return e.code === 'ENOENT' ? undefined : null;
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
 
 function writeJson(dir, name, value, canPublish) {
   const temp = join(dir, '.attention-' + randomUUID());
@@ -100,12 +79,11 @@ function sourceUrl(source, apps) {
   return matches.length === 1 ? matches[0].url : null;
 }
 
-const reviewedVolumes = new Set(['DATA1', 'DATA2', 'DATA3', 'DATA4', 'DATA5', 'DATA6']);
-function shareLabel(key, actual) {
+function shareLabel(key, actual, volumes) {
   if (key === 'backup') return backup.label;
   if (key.startsWith('monitor:')) return actual?.monitor?.modelAlias ?? 'Kuma monitor';
   const disk = actual?.disk;
-  return disk && disk.id === disk.name && reviewedVolumes.has(disk.name) ? disk.name : 'Storage volume';
+  return disk && disk.id === disk.name && volumes.has(disk.name) ? disk.name : 'Storage volume';
 }
 
 const epoch = n => Number.isSafeInteger(n) && n > 0 && n < 8.64e15;
@@ -135,13 +113,13 @@ function storageWarning(cards, id) {
   return matching?.threshold ?? 15;
 }
 
-function check(item, actual, feed, cards, now) {
+function check(item, actual, feed, cards, volumes, now) {
   const entry = metadata(actual ?? item);
   const url = sourceUrl(entry.source, feed.apps);
   const withStatus = (state, summary, { at = feed.at, details, observedAt, diagnostic } = {}) => {
     const view = { ...entry, state, summary, at, url,
       ...(observedAt === undefined ? {} : { observedAt }), ...(diagnostic ? { diagnostic } : {}) };
-    return { ...view, shareContext: shareContext(view, shareLabel(entry.key, actual), details, now) };
+    return { ...view, shareContext: shareContext(view, shareLabel(entry.key, actual, volumes), details, now) };
   };
   if (feed.state === 'stale' || (feed.state === 'fresh' && !freshSnapshot(feed.at, now)))
     return withStatus('stale', 'No fresh discovery snapshot');
@@ -176,7 +154,7 @@ function check(item, actual, feed, cards, now) {
   return withStatus('unknown', 'No completed backup jobs reported', { at: null });
 }
 
-function collect(feed, items, cards) {
+function collect(feed, items, cards, volumes) {
   const current = sources(feed);
   const now = Date.now();
   const known = new Map([...current].filter(([, item]) => !item.monitor?.group));
@@ -186,7 +164,7 @@ function collect(feed, items, cards) {
     available: [...known.values()].map(item => ({
       ...metadata(item), ...(item.monitor?.group ? { retainOnly: true } : {}),
     })),
-    checks: items.map(item => check(item, current.get(item.key), feed, cards, now)).sort((a,b) => rank[a.state]-rank[b.state]),
+    checks: items.map(item => check(item, current.get(item.key), feed, cards, volumes, now)).sort((a,b) => rank[a.state]-rank[b.state]),
   };
 }
 
@@ -234,7 +212,7 @@ export function registerAttention(api, directory, authenticate, getCards) {
   }];
   const view = (request, reply, feed, items) => {
     const worker = spool(directory, Date.now());
-    const snapshot = collect(feed, items, getCards(request.lumoUser));
+    const snapshot = collect(feed, items, getCards(request.lumoUser), reviewedNames(directory).volumes);
     reply.header('ETag', watchTag(snapshot.selected));
     const checks = snapshot.checks.map(check => ({ ...check, contextTag: contextTag(check.key, check.shareContext) }));
     return { ...snapshot, checks, maxChecks: MAX_CHECKS, agentAvailable: worker.ready === true, job: worker.job ?? null };
@@ -258,7 +236,7 @@ export function registerAttention(api, directory, authenticate, getCards) {
     if (!prior) return reply.code(503).send({ error: 'Unable to read watchlist.' });
     if (match !== watchTag(prior.map(item => item.key)))
       return reply.code(412).send({ error: 'The saved watchlist changed. Reload the saved selection before saving again.' });
-    const known = new Map(collect(feed, prior, []).available.map(x => [x.key, x.label]));
+    const known = new Map(collect(feed, prior, [], new Set()).available.map(x => [x.key, x.label]));
     if (!request.body.selected.every(id => known.has(id)))
       return reply.code(400).send({ error: 'Select checks from the current catalogue.' });
     const items = request.body.selected.map(key => ({ key, label: known.get(key) }));
@@ -284,7 +262,8 @@ export function registerAttention(api, directory, authenticate, getCards) {
     const changed = () => reply.code(412).send({ error: 'Alert context changed. Refresh the preview before sending again.' });
     if (feed.state !== 'fresh' || !discoveryIsCurrent(directory, identity)) return changed();
     const actual = sources(feed).get(key), cards = getCards(request.lumoUser);
-    const previewAt = time => check(item, actual, feed, cards, time).shareContext;
+    const { volumes } = reviewedNames(directory);
+    const previewAt = time => check(item, actual, feed, cards, volumes, time).shareContext;
     const now = Date.now();
     if (!freshSnapshot(feed.at, now)) return changed();
     const preview = previewAt(now);

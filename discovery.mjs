@@ -1,6 +1,6 @@
 // No user-supplied address is ever fetched by this application. The operator owns the feed.
 import { createHash } from 'node:crypto';
-import { constants as fs, lstatSync } from 'node:fs';
+import { closeSync, constants as fs, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 const limit = 512 * 1024;
@@ -16,11 +16,57 @@ export const freshObservation = (at, snapshotAt, now) => Number.isSafeInteger(at
 const empty = (state) => ({ state, at: null, apps: [], metrics: {}, disks: [], sources: [] });
 const sources = ['Portainer', 'Proxy', 'Homepage', 'Manual'];
 const flags = ['up', 'protected', 'down', 'running', 'stopped', 'unknown'];
-const monitorAliases = new Set([
+// Public product names only. Names from one installation belong in its private alias file.
+const productAliases = [
   'Proxmox', 'Proxmox Backup Server', 'Plex', 'qBittorrent for Plex', 'qBittorrent',
-  'Portainer', 'Tautulli', 'Audiobookshelf', 'qBittorrent for Audiobookshelf', 'Immich',
-  'Digital Calendar Wall', 'The Burrow', 'Speedtest',
-]);
+  'Portainer', 'Tautulli', 'Audiobookshelf', 'qBittorrent for Audiobookshelf', 'Immich', 'Speedtest',
+];
+const ALIAS_FILE = 'hermes-aliases.json';
+const MAX_ALIASES = 64;
+// Aliases reach the model text, so exclude the characters of hosts, paths, directives and markup.
+const monitorAlias = /^[\p{L}\p{N}](?:[\p{L}\p{N} ()-]{0,46}[\p{L}\p{N})])?$/u;
+const volumeAlias = /^[A-Za-z0-9_-]{1,32}$/;
+
+// A small bounded file read: an absent file and malformed existing data are distinct.
+export function readJson(path, limit = 16384) {
+  let fd;
+  try {
+    fd = openSync(path, fs.O_RDONLY | fs.O_NOFOLLOW | fs.O_NONBLOCK);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.uid !== process.getuid() || st.nlink !== 1 || st.size > limit || (st.mode & 0o077)) return null;
+    const bytes = Buffer.alloc(st.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const n = readSync(fd, bytes, length, bytes.length - length, length);
+      if (!n) break;
+      length += n;
+    }
+    return length === st.size ? JSON.parse(bytes.subarray(0, length).toString('utf8')) : null;
+  } catch (e) {
+    return e.code === 'ENOENT' ? undefined : null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+// The operator lists extra reviewed names. A missing or malformed file adds none.
+export function reviewedNames(directory) {
+  const doc = readJson(join(directory, ALIAS_FILE));
+  const valid = (names, pattern) =>
+    Array.isArray(names) &&
+    names.length <= MAX_ALIASES &&
+    names.every((name) => typeof name === 'string' && pattern.test(name));
+  const usable =
+    doc?.version === 1 &&
+    Object.keys(doc).length === 3 &&
+    valid(doc.monitors, monitorAlias) &&
+    valid(doc.volumes, volumeAlias);
+  return {
+    monitors: new Set([...productAliases, ...(usable ? doc.monitors : [])]),
+    volumes: new Set(usable ? doc.volumes : []),
+  };
+}
+
 function text(v, n) {
   return typeof v === 'string' && v.trim() && v.length <= n && !/[\x00-\x1f\x7f]/.test(v);
 }
@@ -78,7 +124,7 @@ function monitorDiagnostic(value) {
   return undefined;
 }
 
-function extras(data, now) {
+function extras(data, now, monitorAliases) {
   const clusters = projectRows(data.clusters, 16, projectCluster);
   const monitors = projectRows(data.monitors, 128, (row) => {
     // Legacy feeds may omit the flag; a malformed flag cannot identify an individual check.
@@ -144,7 +190,7 @@ function extras(data, now) {
   }
   return { monitors, clusters, sensors, stats, history };
 }
-function snapshot(data) {
+function snapshot(data, monitorAliases) {
   const now = Date.now();
   const state = snapshotTimeState(data?.at, now);
   if (
@@ -209,7 +255,7 @@ function snapshot(data) {
     apps: [...byUrl.values()],
     metrics,
     disks,
-    ...(!stale ? extras(data, now) : {}),
+    ...(!stale ? extras(data, now, monitorAliases) : {}),
     sources: sources.filter((s) => data.apps.some((a) => a?.source === s)),
   };
 }
@@ -242,7 +288,7 @@ export async function readDiscovery(directory) {
         pos += bytesRead;
       }
       if (!sameFile(identity, await file.stat({ bigint: true }))) return { feed: empty('invalid') };
-      const feed = snapshot(JSON.parse(buf.toString('utf8')));
+      const feed = snapshot(JSON.parse(buf.toString('utf8')), reviewedNames(directory).monitors);
       return feed.state === 'invalid' ? { feed } : { feed, identity };
     } finally {
       await file.close();

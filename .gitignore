@@ -17,3 +17,4 @@ __pycache__/
 *.pyc
 discovery.json
 collector.local.json
+hermes-aliases.json
