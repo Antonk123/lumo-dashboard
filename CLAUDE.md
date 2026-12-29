@@ -28,7 +28,7 @@ node smoke.mjs http://127.0.0.1:8080 local 'My dashboard'   # against a running 
 - There is no lint or format script.
 - First launch creates `data/setup-code`; that single-use code enrolls the administrator. Tests create their own temporary data directories.
 
-CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, `tools/test_collector.py`, `npm run test:ui`, then a Docker build with `ci/smoke.sh`. It does **not** run `tools/test_hermes_handoff.py`, so run that locally when touching the handoff.
+CI (`.github/workflows/delivery.yml`, job `check`) runs `npm run check`, both Python suites, `npm run test:ui`, then a Docker build with `ci/smoke.sh`.
 
 ## Architecture
 
