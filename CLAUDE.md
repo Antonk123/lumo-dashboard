@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Lumo is a self-hosted dashboard (app launcher plus selected homelab telemetry). React 19 + TypeScript client, Fastify 5 server, SQLite through Node's built-in `node:sqlite`. The UI is English. The repository is public; the GHCR package is private during development and there is no stable release.
 
+Read `docs/PROJECT.md` first for the current state and open work, and update it when a change alters either.
+
 ## Commands
 
 Node 22.18+ or 24. No Docker, VPN or registry login is needed for app development.
