@@ -120,6 +120,11 @@ jobs:
             *) exit 1 ;;
           esac
           tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-          test "$tip" = "$GITHUB_SHA"
+          if [ "$tip" != "$GITHUB_SHA" ]; then
+            # A newer commit is already on the branch. Its own run moves the
+            # channel tag, so this build stays published by digest only.
+            echo "::notice::Skipped moving $channel: $GITHUB_SHA is no longer the tip of $GITHUB_REF_NAME"
+            exit 0
+          fi
           docker buildx imagetools create --tag "$IMAGE:$channel" "$IMAGE@$DIGEST"
           docker buildx imagetools inspect "$IMAGE:$channel"
