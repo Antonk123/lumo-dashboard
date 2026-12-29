@@ -210,6 +210,10 @@ try {
     await area.getByRole('textbox', { name: 'Find an app' }).clear();
     if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'settings-desktop.png')});
     await sections.getByRole('button', { name: /^Dashboard/ }).click();
+    const dark = btn('Dark');
+    await dark.hover();
+    await dark.evaluate(el => Promise.all(el.getAnimations().map(anim => anim.finished)));
+    assert.equal(await dark.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(195, 227, 255)');
     await btn('Light').click(); await p.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     await btn('Open Widget Studio').click(); await dlg('Widgets').waitFor(); await p.keyboard.press('Escape');
     await heading('Dashboard').waitFor();

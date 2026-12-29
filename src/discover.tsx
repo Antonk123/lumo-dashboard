@@ -33,7 +33,10 @@ const description: Record<Status, string> = {
   stopped: 'Container stopped',
   unknown: 'Not checked',
 };
-export function StatusMark({ status }: { status: Status }) {
+export function StatusMark({ status, showLabel = false }: { status: Status; showLabel?: boolean }) {
+  if (showLabel) return <small className="app-status">
+    <span className="signal" data-status={status} aria-hidden="true" />{description[status]}
+  </small>;
   return (
     <span
       className="signal"

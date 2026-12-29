@@ -259,8 +259,12 @@ try {
   await button('Next widgets');
   assert.match(await p.locator('[data-widget=unifi]').innerText(), /17\s+clients/i);
   assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\.00/);
+  await button('View Uptime Kuma');
+  assert.deepEqual(await p.locator('.wd-legend span').allTextContents(), ['Up', 'Failure', 'Unknown or partial', 'No samples']);
+  await button('Close');
   await p.reload();
   await p.locator('article [data-brand=plex]').waitFor();
+  await p.locator('article .app-status').filter({ hasText: 'Responding' }).waitFor();
   await p.locator('[data-widget=storage]').getByText('Vault').waitFor();
   assert.equal(await p.locator('[data-disk="Data volume"]').count(), 0);
   await p.locator('[data-widget=cluster]').getByText('4/5 online').waitFor();
@@ -287,6 +291,73 @@ try {
   await p.getByLabel('App name').fill('Sonarr');
   await p.locator('.brand-search [data-brand=sonarr]').waitFor();
   await button('Close');
+  // Populate a long catalogue on this disposable profile to exercise real scrolling and saves.
+  const longName = 'Photo archive for the whole extended family';
+  assert.equal(await p.evaluate(async (name) => {
+    const url = '/api/dashboard?layout=3';
+    const current = await fetch(url);
+    const dashboard = await current.json();
+    dashboard.apps = Array.from({ length: 30 }, (_, i) => ({
+      id: 'item-' + i, name: i === 0 ? name : 'Service ' + i,
+      url: 'https://item-' + i + '.example.test', icon: 'photos', description: '', category: 'Media',
+    }));
+    dashboard.favorites = ['item-0', 'item-3'];
+    return (await fetch(url, {
+      method: 'PUT', body: JSON.stringify(dashboard),
+      headers: { 'Content-Type': 'application/json', 'X-Lumo': '1', 'If-Match': current.headers.get('etag') },
+    })).status;
+  }, longName), 200);
+  await p.reload();
+  const results = p.locator('.sheet-results');
+  for (const width of [1280, 320]) {
+    await p.setViewportSize({ width, height: 620 });
+    await p.locator('.dock').getByText(longName).waitFor();
+    if (width === 320) {
+      await button('Account');
+      await button('Dark');
+      await p.locator('html[data-theme=dark]').waitFor();
+      await p.keyboard.press('Escape');
+    }
+    assert.ok(await p.locator('.dock a > span:last-child, article b').evaluateAll(nodes =>
+      nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)));
+    await p.keyboard.press('Control+k');
+    const search = p.getByLabel('Search apps', { exact: true });
+    const top = (await search.boundingBox()).y;
+    for (const query of ['Service 29', 'not found', '']) {
+      await search.fill(query);
+      assert.equal((await search.boundingBox()).y, top);
+    }
+    await p.keyboard.press('Escape');
+    await button('Edit');
+    const input = p.getByLabel('Search favorites and apps');
+    const anchor = (await input.boundingBox()).y;
+    assert.ok(await results.evaluate(el => el.scrollWidth <= el.clientWidth), 'move buttons fit without horizontal scrolling');
+    assert.ok(await results.locator('.bare').evaluateAll(nodes => nodes.every(el =>
+      el.offsetWidth >= 44 && el.offsetHeight >= 44)));
+    await results.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await results.evaluate(el => el.scrollTop > 0));
+    assert.equal((await input.boundingBox()).y, anchor);
+    assert.ok((await results.boundingBox()).y >= anchor + (await input.boundingBox()).height);
+    await input.fill('Service 29');
+    assert.equal(await results.locator('.result').count(), 1);
+    await results.locator('.result').click();
+    await p.getByText('3 of 8 pinned', { exact: false }).waitFor();
+    await input.clear();
+    await button('Move Service 29 up');
+    await results.locator('.favorite-row:nth-child(2)').getByText('Service 29', { exact: true }).waitFor();
+    const pin = results.locator('.result[aria-pressed=true]').first();
+    await pin.hover();
+    await pin.evaluate(el => Promise.all(el.getAnimations().map(anim => anim.finished)));
+    assert.deepEqual(await pin.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]),
+      [width === 320 ? 'rgb(195, 227, 255)' : 'rgb(173, 216, 255)', 'rgb(21, 39, 66)']);
+    await shot('favorites-' + width);
+    await button('Close');
+    await p.reload();
+    await p.locator('.dock a:nth-child(3)').waitFor();
+    assert.deepEqual(await p.locator('.dock a').allTextContents(), [longName, 'Service 29', 'Service 3']);
+    await button('Unfavorite Service 29');
+    await p.locator('.dock a:nth-child(3)').waitFor({ state: 'detached' });
+  }
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await p.reload();

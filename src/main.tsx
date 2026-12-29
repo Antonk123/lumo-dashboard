@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   ArrowUpRight,
   Boxes,
   ChartNoAxesCombined,
@@ -128,7 +130,7 @@ function Dialog({
         if (!busy && e.target === ref.current) close();
       }}
     >
-      <div className="sheet">
+      <div className={title === 'Search' || title === 'Favorites' ? 'sheet list-sheet' : 'sheet'}>
         <div className="between">
           <h2 id="dialog-title">{title}</h2>
           <button className="bare" aria-label="Close" onClick={close} disabled={busy}>
@@ -138,6 +140,55 @@ function Dialog({
         {children}
       </div>
     </dialog>
+  );
+}
+function FavoritePicker({ apps, pins, busy, toggle, reorder }: {
+  apps: Entry[];
+  pins: Entry[];
+  busy: boolean;
+  toggle: (app: Entry) => void;
+  reorder: (ids: string[]) => void;
+}) {
+  const [filter, setFilter] = useState('');
+  const list = useRef<HTMLDivElement>(null);
+  const items = matching([...pins, ...apps.filter(a => !pins.includes(a))], filter);
+  function move(index: number, by: number) {
+    const ids = pins.map(a => a.id);
+    ids.splice(index + by, 0, ...ids.splice(index, 1));
+    reorder(ids);
+  }
+  return (
+    <>
+      <p aria-live="polite">{pins.length} of 8 pinned · Changes save immediately.</p>
+      <input type="search" aria-label="Search favorites and apps" placeholder="Search favorites and apps"
+        value={filter} onChange={event => {
+          setFilter(event.target.value);
+          list.current?.scrollTo(0, 0);
+        }} />
+      <div className="sheet-results" ref={list} aria-busy={busy}>
+        {items.map(a => {
+          const index = pins.indexOf(a);
+          const pinned = index >= 0;
+          return (
+            <div className="favorite-row" key={a.id}>
+              <button className="result" aria-pressed={pinned} aria-disabled={busy} onClick={() => !busy && toggle(a)}>
+                {pinned && <span className="pin-number">{index + 1}</span>}
+                <SymbolIcon icon={a.icon} />
+                <b>{a.name}</b>
+                {pinned ? <Check /> : <Plus />}
+              </button>
+              {pinned && <>
+                <button className="bare" aria-label={'Move ' + a.name + ' up'} disabled={!index}
+                  aria-disabled={busy || !index} onClick={() => !busy && move(index, -1)}><ArrowUp /></button>
+                <button className="bare" aria-label={'Move ' + a.name + ' down'} disabled={index === pins.length - 1}
+                  aria-disabled={busy || index === pins.length - 1} onClick={() => !busy && move(index, 1)}><ArrowDown /></button>
+              </>}
+            </div>
+          );
+        })}
+        {!items.length && <p>{apps.length ? 'No matching apps.' : 'Add an app before choosing favorites.'}</p>}
+      </div>
+    </>
   );
 }
 function Credentials({ create = false }: { create?: boolean }) {
@@ -631,13 +682,11 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
   const appRow = (a: Entry) => (
     <article key={a.id}>
       <a {...linkProps(a)}>
-        <span className="marked">
-          <SymbolIcon icon={a.icon} />
-          {admin && <StatusMark status={statusByUrl.get(keyFor(a.url)) ?? 'unknown'} />}
-        </span>
+        <SymbolIcon icon={a.icon} />
         <div>
           <b>{a.name}</b>
           <small>{a.description || new URL(a.url).hostname}</small>
+          {admin && <StatusMark showLabel status={statusByUrl.get(keyFor(a.url)) ?? 'unknown'} />}
         </div>
       </a>
       <button
@@ -953,24 +1002,26 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
                   }
                 }}
               />
-              {groupHits.map((g) => (
-                <button key={g.id} className="result" onClick={() => folder(g.id)}>
-                  <Folder />
-                  <b>{g.name}</b>
-                  <small>Group</small>
-                  <ChevronRight />
-                </button>
-              ))}
-              {hit.length
-                ? hit.map((a) => (
-                    <a className="result" {...linkProps(a)} key={a.id}>
-                      <SymbolIcon icon={a.icon} />
-                      <b>{a.name}</b>
-                      <small>{a.category}</small>
-                      <ArrowUpRight />
-                    </a>
-                  ))
-                : !groupHits.length && <p>No matching apps.</p>}
+              <div className="sheet-results" key={query}>
+                {groupHits.map((g) => (
+                  <button key={g.id} className="result" onClick={() => folder(g.id)}>
+                    <Folder />
+                    <b>{g.name}</b>
+                    <small>Group</small>
+                    <ChevronRight />
+                  </button>
+                ))}
+                {hit.length
+                  ? hit.map((a) => (
+                      <a className="result" {...linkProps(a)} key={a.id}>
+                        <SymbolIcon icon={a.icon} />
+                        <b>{a.name}</b>
+                        <small>{a.category}</small>
+                        <ArrowUpRight />
+                      </a>
+                    ))
+                  : !groupHits.length && <p>No matching apps.</p>}
+              </div>
             </>
           )}
           {panel === 'Widgets' && (
@@ -986,22 +1037,8 @@ function Board({ user, signedOut }: { user: User; signedOut: () => void }) {
             />
           )}
           {panel === 'Favorites' && (
-            <>
-              <p>Pin up to eight apps. Select them in the order you want.</p>
-              {data.apps.map((a) => (
-                <button
-                  key={a.id}
-                  className="result"
-                  aria-pressed={pins.includes(a)}
-                  disabled={busy}
-                  onClick={() => favorite(a)}
-                >
-                  <SymbolIcon icon={a.icon} />
-                  <b>{a.name}</b>
-                  {pins.includes(a) ? <Check /> : <Plus />}
-                </button>
-              ))}
-            </>
+            <FavoritePicker apps={data.apps} pins={pins} busy={busy} toggle={favorite}
+              reorder={favorites => void save({ favorites }, false)} />
           )}
           {(panel === 'New app' || panel === 'Edit app') && (
             <Editor

@@ -75,9 +75,7 @@ section.attention-strip {
 .attention-strip-copy { flex: 1; min-width: 0; }
 .attention-strip-copy > * {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .attention-strip-copy strong { color: var(--attention-tone); font-size: 13px; }
 .attention-strip-copy small { line-height: 1.35; font-size: 12px; }

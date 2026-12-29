@@ -213,21 +213,21 @@ function History({ values }: { values: number[] }) {
     </svg>
   );
 }
+const intervals: Record<string, string> = {
+  u: 'Up',
+  d: 'Failure',
+  '?': 'Unknown or partial',
+  '-': 'No samples',
+};
 function Timeline({ bars }: { bars: string }) {
-  const labels: Record<string, string> = {
-    u: 'Up',
-    d: 'Failure',
-    '?': 'Unknown or partial',
-    '-': 'No samples',
-  };
   return (
     <span
       className="wd-chart wd-bins"
       role="img"
-      aria-label={'Oldest to newest: ' + [...bars].map((s) => labels[s]).join(', ')}
+      aria-label={'Oldest to newest: ' + [...bars].map((s) => intervals[s]).join(', ')}
     >
       {[...bars].map((s, i) => (
-        <i key={i} data-bin={s} title={labels[s]} />
+        <i key={i} data-bin={s} title={intervals[s]} />
       ))}
     </span>
   );
@@ -270,7 +270,10 @@ function metric(type: MetricType, { card, board }: Item): Metric {
         unit: 'pinned',
         hint: 'On your dashboard',
         extra: `${data.apps.length} saved apps`,
-        rows: data.apps.filter((a) => data.favorites.includes(a.id)).map((a) => [a.name, a.category]),
+        rows: data.favorites.flatMap(id => {
+          const app = data.apps.find(a => a.id === id);
+          return app ? [[app.name, app.category] as [string, string]] : [];
+        }),
       };
     case 'system':
       return {
@@ -432,9 +435,6 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
   const { card, board } = item;
   const [name, Icon, appName] = metrics[type];
   const title = card.name || name;
-  const short =
-    card.name ||
-    ({ uptime: 'Uptime', ha: 'Home', download: 'Queue' } as Partial<Record<MetricType, string>>)[type];
   const { value, unit, hint, emptyHint, extra, issue, rows, uptime, history } = metric(type, item);
   const emptyReason = value == null ? emptyHint : undefined;
   const note = emptyReason ?? (value == null && !issue ? 'No data' : hint);
@@ -469,16 +469,7 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
       <button className="wd-body" aria-label={'View ' + title} onClick={() => setOpen(true)}>
         <span className="wd-cap">
           <Icon />
-          <b>
-            {short ? (
-              <>
-                <span className="wd-full">{title}</span>
-                <span className="wd-short">{short}</span>
-              </>
-            ) : (
-              title
-            )}
-          </b>
+          <b>{title}</b>
         </span>
         {amount}
         {(card.size !== 'small' || issue || emptyReason) && (
@@ -504,6 +495,14 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
           <Facts rows={rows} />
           {uptime && (
             <>
+              {uptime.selected.length > 0 && <>
+                <p>Availability uses observed heartbeats only. The 24 bars run from oldest to newest.</p>
+                <div className="wd-legend">
+                  {Object.entries(intervals).map(([bin, label]) => (
+                    <span key={bin}><i data-bin={bin} aria-hidden="true" />{label}</span>
+                  ))}
+                </div>
+              </>}
               <h3>Monitors</h3>
               {uptime.missing > 0 && <p>{uptime.missing} selected but unavailable.</p>}
               {!uptime.selected.length ? (
@@ -518,10 +517,6 @@ function MetricTile({ type, ...item }: Item & { type: MetricType }) {
                       </span>,
                     ])}
                   />
-                  <p>
-                    Availability uses observed heartbeats only. The 24 bars run oldest to newest. Red marks a
-                    failure, amber partial or unknown data, and gray no samples.
-                  </p>
                 </>
               )}
             </>
@@ -573,6 +568,7 @@ function StorageTile(item: Item) {
             aria-label={'View ' + d.label + (d.low ? ' · Low space' : '')}
           >
             <b>{d.label}</b>
+            {d.low && <small className="wd-warning">Low space</small>}
             {d.percent == null ? (
               <small>No data</small>
             ) : (
@@ -698,7 +694,7 @@ function ClusterTile(item: Item) {
           {nodes.slice(0, 5).map((n) => (
             <span key={n.id} data-state={state(n.online)} title={`${n.name} · ${status(n.online)}`}>
               <span>{n.name}</span>
-              {n.online == null ? '?' : !n.online ? '!' : null}
+              <small>{status(n.online)}</small>
             </span>
           ))}
           {nodes.length > 5 && <span>+{nodes.length - 5}</span>}
