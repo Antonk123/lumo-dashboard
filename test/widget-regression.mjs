@@ -626,7 +626,7 @@ test('all 16 widget types have an automatic preview and fit after saving and rel
     nodes => nodes.map(node => node.getAttribute('aria-label')),
   );
   assert.equal(titles.length, 16);
-  const overview = dialog().locator('section').filter({ has: dialog().getByRole('heading', { name: 'Overview', exact: true }) });
+  const overview = dialog().locator('section').filter({ has: page.getByRole('heading', { name: 'Overview', exact: true }) });
   assert.equal(await overview.locator('.ws-title').nth(3).locator('small').innerText(), 'Page 1');
   assert.equal(await overview.locator('.ws-title').nth(6).locator('small').innerText(), 'Page 2');
 
