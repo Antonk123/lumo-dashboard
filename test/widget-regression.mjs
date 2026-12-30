@@ -549,7 +549,7 @@ test('overview and drive cards adapt to the available width regardless of legacy
       assert.equal(driveBoxes.length, 6);
       assert.ok(driveBoxes.every(tile => Math.abs(tile.width - tiles[0].width) < 1));
       const [first] = tiles;
-      if (width < 600) {
+      if (width <= 620) {
         assert.ok(Math.abs(first.width - first.height) < 1);
         assert.equal(await graph.isVisible(), false);
         assert.equal(await drives.first().locator('.wd-inline-drive').isVisible(), false);
@@ -573,9 +573,10 @@ test('overview and drive cards adapt to the available width regardless of legacy
     }
     const cluster = widget('cluster');
     await cluster.getByText('3/3 online', { exact: true }).waitFor();
-    for (const width of [621, desktop.width]) {
+    for (const width of [621, 760, desktop.width]) {
       await page.setViewportSize({ width, height: desktop.height });
-      assert.ok((await cluster.boundingBox()).width <= 580);
+      const available = (await page.locator('.wd-pinned').boundingBox()).width;
+      assert.equal((await cluster.boundingBox()).width, Math.min(available, 580));
       const nodes = await cluster.locator('.wd-nodes > span').evaluateAll(items => items.map(item => {
         const { top, right } = item.getBoundingClientRect();
         return { top, right };
@@ -631,7 +632,7 @@ test('all 16 widget types have an automatic preview and fit after saving and rel
   assert.equal(await overview.locator('.ws-title').nth(6).locator('small').innerText(), 'Page 2');
 
   const measured = new Set();
-  const widths = [320, 393, 495, 850, desktop.width];
+  const widths = [320, 393, 495, 620, 621, 850, desktop.width];
   async function measure(root, surface) {
     const boxes = await root.locator('.wd-tile').evaluateAll(tiles => tiles.map(tile => {
       const nodes = tile.dataset.widget === 'storage' ? [...tile.querySelectorAll('.wd-drives > button')] : [tile];
@@ -647,7 +648,7 @@ test('all 16 widget types have an automatic preview and fit after saving and rel
       const key = surface + ' ' + box.type;
       assert.equal(box.overflow, false, key);
       if (box.type !== 'cluster' && surface !== 'preview') {
-        if (surface < 600) assert.ok(box.square, key + ' is square');
+        if (surface <= 620) assert.ok(box.square, key + ' is square');
         else assert.ok(box.width > box.height, key + ' uses a wider card');
       }
       measured.add(key);
