@@ -340,11 +340,7 @@ fn render_group(a: &App) -> Markup {
                         data-act="edit-group-item" data-id=(id) {
                         (icon(if picked { "Check" } else { "Plus" }))
                         b { (name) }
-                        small {
-                            @if let Ok(url) = url::Url::parse(s(&app["url"])) {
-                                (url.host_str().unwrap_or_default())
-                            }
-                        }
+                        small { (url_hostname(s(&app["url"]))) }
                     }
                 }
             }

@@ -142,13 +142,6 @@ fn sort_categories(categories: &mut [&str]) {
     });
 }
 
-fn host(raw: &str) -> String {
-    url::Url::parse(raw)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
 fn app_statuses(a: &App) -> HashMap<String, &str> {
     if a.admin() && !a.feed_failed && fresh(&a.feed) {
         arr(&a.feed["apps"])
@@ -179,7 +172,7 @@ pub fn settings_app_row(a: &App, app: &Value) -> Markup {
                 (symbol(s(&app["icon"])))
                 div {
                     strong { (name) }
-                    small { (host(s(&app["url"]))) " · " (s(&app["category"])) }
+                    small { (url_hostname(s(&app["url"]))) " · " (s(&app["category"])) }
                 }
             }
             button class=(if pinned { "bare starred" } else { "bare " }) aria-label=(star_label)
@@ -209,7 +202,7 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
                     b { (name) }
                     small {
                         @if description.is_empty() {
-                            (host(raw_url))
+                            (url_hostname(raw_url))
                         } @else {
                             (description)
                         }

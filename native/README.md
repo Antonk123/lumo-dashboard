@@ -24,6 +24,8 @@ Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web contain
 
 On Unix, use Rust with the `wasm32-unknown-unknown` target. The installer reads the wasm-bindgen CLI version from `native/Cargo.lock`. Docker builds the browser bundle once on the build platform and embeds it in the server built for each target platform. Use Node for the test drivers and Chromium for the browser checks. The Docker suite supplies both.
 
+The release build precompresses the WASM module with Brotli quality 11 on the build host. The WASM client uses the browser's URL parser for link validation, normalization and hostname lookup, and Unicode regular expressions for Ask Hermes. Server rendering and API validation use the Rust implementations.
+
 ```sh
 rustup target add wasm32-unknown-unknown
 sh native/install-bindgen.sh
@@ -40,7 +42,7 @@ bash native/compare.sh
 
 Run `sh native/build.sh --web-only` to generate `native/web` on its own.
 
-The Linux check runs the HTTP and backup tests, [cross-runtime cases](../rust/parity.mjs) and [native contracts](contract.mjs) against the release executable. Three tests that monkey-patch Node's clock and filesystem are Node-only. The Rust suite exercises the corresponding snapshot and timing checks. The native Watchlist test exercises the real app and uses the Settings suite for navigation in place of React component hooks.
+The Linux check runs the HTTP and backup tests, [cross-runtime cases](../rust/parity.mjs) and [native contracts](contract.mjs) against the release executable. Three tests that monkey-patch Node's clock and filesystem are Node-only. The Rust suite exercises the corresponding snapshot and timing checks. The browser suite covers shortcut validation and hostname search, and checks the Ask Hermes preview, UTF-8 byte limit and input validation in the native client.
 
 The comparison rebuilds both reference images from Git commit `5747ba6` and the native image from this checkout. It requires local Git history. With the three images already built, use `SKIP_BUILD=1 ROUNDS=5 bash native/compare.sh`. The [load generator](../rust/bench.mjs) is unchanged. No production data is used.
 

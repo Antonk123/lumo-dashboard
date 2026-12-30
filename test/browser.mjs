@@ -34,21 +34,49 @@ try {
   await button('Create account');
   await p.getByText('Add your first app', { exact: true }).waitFor();
   await shot('empty');
+  const native = process.env.LUMO_NATIVE_UI === '1';
+  const hostname = 'xn--bcher-kva.example.test';
+  const photosUrl = native
+    ? `https://${hostname}:8443/album/%C3%A5%20b?x=%E2%9C%93&y=%2F#%C3%A9`
+    : 'https://photos.example.test/';
+  const photosLink = `a[href="${photosUrl}"]`;
+  const appSaves = [];
+  const recordAppSave = (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dashboard') {
+      appSaves.push(request.postDataJSON());
+    }
+  };
+  if (native) p.on('request', recordAppSave);
   await button('Add app');
   await fill('App name', 'Photos');
-  await fill('URL', 'https://photos.example.test/');
   await fill('Category', 'Home');
   await fill('Description', 'Our albums');
+  if (native) {
+    for (const bad of ['javascript:void(0)', 'https://user:password@example.test/']) {
+      await fill('URL', bad);
+      await button('Save app');
+      await p.getByText('Use a name, category and an HTTP or HTTPS address without credentials.').waitFor();
+    }
+  }
+  await fill('URL', native ? 'HTTPS://Bücher.example.test:8443/album/å%20b?x=✓&y=%2F#é' : photosUrl);
   await button('Save app');
-  await p.locator('a[href="https://photos.example.test/"]').first().waitFor();
+  await p.locator(photosLink).first().waitFor();
+  if (native) {
+    p.off('request', recordAppSave);
+    assert.equal(appSaves.length, 1, 'invalid shortcuts must be rejected before the API');
+    assert.equal(appSaves[0].apps[0].url, photosUrl, 'save the canonical address');
+  }
   await button('Favorite Photos');
   await p.locator('.dock a').waitFor();
   await button('New group');
   await fill('Group name', 'Library');
+  if (native) {
+    await p.getByRole('button', { name: 'Include Photos' }).getByText(hostname, { exact: true }).waitFor();
+  }
   await button('Include Photos');
   await button('Save group');
   await button('Open group Library');
-  await p.locator('dialog a[href="https://photos.example.test/"]').waitFor();
+  await p.locator(`dialog ${photosLink}`).waitFor();
   await button('Close');
   assert.equal(await p.locator('.dock a').count(), 1);
   await p.reload();
@@ -61,6 +89,12 @@ try {
   await p.keyboard.press('Control+k');
   await fill('Search apps', 'albums');
   await p.locator('dialog a').waitFor();
+  if (native) {
+    await fill('Search apps', `${hostname.toUpperCase()} albums`);
+    await p.locator(`dialog ${photosLink}`).waitFor();
+    await fill('Search apps', `${hostname}:8443`);
+    await p.getByText('No matching apps.', { exact: true }).waitFor();
+  }
   await p.keyboard.press('Escape');
   // A background-opened document must still perform its first refresh.
   const hidden = await context.newPage();

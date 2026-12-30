@@ -17,7 +17,7 @@ fn main() {
             .collect::<Vec<_>>();
         assert_eq!(modules.len(), 1, "Expected one WebAssembly module");
         let out = Path::new(&env::var("OUT_DIR").unwrap()).join("module.br");
-        let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 9, 22);
+        let mut writer = brotli::CompressorWriter::new(Vec::new(), 4096, 11, 22);
         writer.write_all(&fs::read(&modules[0]).unwrap()).unwrap();
         fs::write(out, writer.into_inner()).unwrap();
         println!("cargo:rustc-cfg=precompressed");

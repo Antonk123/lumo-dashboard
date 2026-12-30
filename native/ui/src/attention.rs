@@ -1,5 +1,6 @@
 use crate::*;
 use maud::{Markup, PreEscaped, html};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -587,6 +588,11 @@ fn malformed_question(action: &Action) -> bool {
 }
 
 fn invalid_question(question: &str) -> bool {
+    question.trim_start_matches(js_space).starts_with('/') || unsafe_question_text(question)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn unsafe_question_text(question: &str) -> bool {
     static UNSAFE: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
             r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u{2028}\u{2029}]|[\p{Cf}&&[^\u{200c}\u{200d}]]",
@@ -594,7 +600,20 @@ fn invalid_question(question: &str) -> bool {
         ))
         .expect("valid question pattern")
     });
-    question.trim_start_matches(js_space).starts_with('/') || UNSAFE.is_match(question)
+    UNSAFE.is_match(question)
+}
+
+#[cfg(target_arch = "wasm32")]
+fn unsafe_question_text(question: &str) -> bool {
+    // Unicode mode handles supplementary format controls. Without the i flag,
+    // JS word boundaries are ASCII, matching the server's directive pattern.
+    thread_local! {
+        static UNSAFE: js_sys::RegExp = js_sys::RegExp::new(concat!(
+            r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]|(?![\u200c\u200d])\p{Cf}",
+            r"|@(?:(?:file|folder|git|url):|(?:diff|staged)\b)"
+        ), "u");
+    }
+    UNSAFE.with(|pattern| pattern.test(question))
 }
 
 fn question_suggestions(check: &Value) -> Vec<(String, String)> {

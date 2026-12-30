@@ -290,14 +290,28 @@ try {
   await question.fill('å'.repeat(301));
   assert.ok(await send.isDisabled(), 'Unicode byte limit must match the transport');
   const bytesLeft = 600 - Buffer.byteLength(alertContext['monitor:plex'] + '\n\nQuestion:\n');
-  await question.fill('a'.repeat(bytesLeft));
+  const atLimit = '🔧'.repeat(Math.floor(bytesLeft / 4)) + 'a'.repeat(bytesLeft % 4);
+  await question.fill(atLimit);
   assert.ok(await send.isEnabled(), 'exactly 600 bytes with the attached alert can be sent');
-  await question.fill('a'.repeat(bytesLeft + 1));
+  await question.fill(atLimit + 'a');
   assert.ok(await send.isDisabled(), 'attached context counts toward the limit');
-  for (const invalid of ['  /help', `Explain ${String.fromCharCode(64)}file:example.txt`, '\u200d', 'hello\u202eworld']) {
+  for (const invalid of [
+    '\u00a0/help', '@file:example.txt', '@folder:example', '@git:HEAD', '@url:https://example.test/',
+    '@diff!', '@stagedé', '\u200c\u200d', 'hello\u0085world', 'hello\u2028world',
+    'hello\u202eworld', 'hello\u{e0001}world',
+  ]) {
     await question.fill(invalid);
-    assert.ok(await send.isDisabled(), 'file references, commands and invisible-only text must not be sent');
+    assert.ok(await send.isDisabled(), `Rejected question ${JSON.stringify(invalid)}`);
   }
+  if (native) {
+    await question.evaluate((field) => {
+      field.value = 'hello\ud800world';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.ok(await send.isDisabled(), 'an unpaired surrogate must not become a valid question');
+  }
+  await question.fill('Try\t\n@different, @diff2 and @staged_ with joiners\u200c\u200d and �.');
+  assert.ok(await send.isEnabled(), 'ordinary text, joiners and ASCII directive continuations are allowed');
   const providerNotice = confirm.getByText(/model provider/);
   await question.fill('Is my backup okay?');
   await visible(providerNotice);

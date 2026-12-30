@@ -13,6 +13,8 @@ mod library;
 mod settings;
 mod studio;
 
+use lumo_core::url_hostname;
+
 pub use library::{icon, symbol};
 pub use lumo_core::{Initial, safe_url};
 pub use maud::{Markup, html};
@@ -168,14 +170,12 @@ pub fn uid() -> String {
     }
 }
 pub fn matching(app: &Value, q: &str) -> bool {
-    let url = url::Url::parse(s(&app["url"])).ok();
+    let hostname = url_hostname(s(&app["url"]));
     let text = [
         s(&app["name"]),
         s(&app["description"]),
         s(&app["category"]),
-        url.as_ref()
-            .and_then(url::Url::host_str)
-            .unwrap_or_default(),
+        &hostname,
     ]
     .join(" ")
     .to_lowercase();

@@ -15,7 +15,9 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 ## Default build and references
 
-The [Rust and WebAssembly app](../native/README.md) is the default for this checkout, the root Dockerfile and the delivery workflow. Use [local Compose](../README.md#run-this-checkout) to run it separately from an installed release. Run `bash native/check.sh` for Rust, HTTP, recovery and browser tests. The published tags change only through delivery.
+The [Rust and WebAssembly app](../native/README.md) is Lumo's primary build. The root Dockerfile, Compose and the delivery workflow use it. Use [local Compose](../README.md#run-this-checkout) to run it separately from an installed release. Run `bash native/check.sh` for Rust, HTTP, recovery and browser tests. The published tags change only through delivery.
+
+The release build uses Brotli quality 11 for WebAssembly. The browser handles URL parsing and Ask Hermes pattern matching through its built-in APIs. The target for WASM, JS and CSS on an empty cache is about 294 kB of Brotli-encoded content, compared with the size experiment's 591.5 kB baseline. The candidate size is pending release build measurement.
 
 The [Node and React image](../rust/node.Dockerfile) and the [Rust and React image](../rust/README.md) remain available for comparison. Run `bash native/compare.sh` with local Git history to measure all three on disposable data. Keep the SQLite and backup contracts compatible with installed versions.
 
