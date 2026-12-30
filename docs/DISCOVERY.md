@@ -46,6 +46,14 @@ python3 tools/test_collector.py
 python3 tools/collector.py /protected/collector.local.json /protected/output
 ```
 
+### Plex session details
+
+Both collectors report only the count by default. For **all administrators** to see current viewers, titles, players and progress, install `tools/plex_playback.py` next to the reviewed Python collector and set `"playback": true` inside `providers.plex`. Set `"posters": true` there as well for artwork. Install a supported, patched Pillow build with WebP support on the operator host for that option. These options apply to the Python collector, not `lumo collect`.
+
+The operator reads `/status/sessions` and requests resized images only for numeric library references. Episodes use series art, then season art if no series reference exists. No episode stills. The total includes sessions beyond the first twelve; missing or invalid details and unavailable images are omitted. Only the current snapshot should contain this data: exclude it from backups, diagnostics and historical samples. Disable the options and publish a fresh count-only snapshot to remove details.
+
+### Delivering the snapshot
+
 Use a trusted output directory outside the web container that the web process cannot write to. Deliver the single generated file atomically as the app user, mode `0600`, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes. An alternative exporter must use the schema below with UTC milliseconds, at most 500 entries, 64 distinct disk options (three per card, see [Widgets](WIDGETS.md)) and 512 KiB in total.
 
 ```json
