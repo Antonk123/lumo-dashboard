@@ -5,7 +5,6 @@
 ## Verification
 
 - [ ] `npm run check` (includes browser tests)
-- [ ] `npm run check:reference` for compatibility
 - [ ] Python suites if `tools/` changed
 
 ## Checklist

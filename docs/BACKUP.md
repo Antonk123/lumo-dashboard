@@ -74,4 +74,4 @@ Use `docker exec -i NAME /lumo backup …` without `-t`. After staging a restore
 
 ## Older Node images
 
-For the [Node reference image](../rust/node.Dockerfile) or an older Node image with backup support, substitute `node backup.mjs` for `/lumo backup` in the container commands. Keep the same subcommands, redirections and restart steps. For a Node server run from a checkout, use `node backup.mjs …` in that checkout with the server's `DATA_DIR` and user.
+For an older Node image with backup support, substitute `node backup.mjs` for `/lumo backup` in the container commands. Keep the same subcommands, redirections and restart steps. For a Node server run from a checkout, use `node backup.mjs …` in that checkout with the server's `DATA_DIR` and user.

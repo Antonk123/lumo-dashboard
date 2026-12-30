@@ -822,7 +822,7 @@ fn headline(view: Option<&Snapshot>, rows: &[&Value], error: &str) -> Headline {
         return if error.is_empty() {
             unknown(
                 "Checking watchlist",
-                "Loading selected service status".into(),
+                "Loading status".into(),
             )
         } else {
             unknown("Watchlist unavailable", error.into())

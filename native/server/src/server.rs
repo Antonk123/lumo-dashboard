@@ -22,7 +22,7 @@ use std::{
 };
 use tokio::sync::{OnceCell, Semaphore};
 
-include!("../../../rust/src/http.rs");
+include!("http.rs");
 impl From<sqlx::Error> for Failure {
     fn from(_: sqlx::Error) -> Self {
         INTERNAL

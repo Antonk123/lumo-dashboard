@@ -238,7 +238,6 @@ test('refresh falls back to All if the active source no longer exists', async (t
 });
 
 test('a live discovery update retires a removed choice and keeps an unchanged selection', {
-  skip: process.env.LUMO_NATIVE_UI !== '1',
   timeout: 20_000,
 }, async (t) => {
   const f = await fixture(t, undefined, { sse: true });

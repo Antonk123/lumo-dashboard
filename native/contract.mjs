@@ -7,17 +7,16 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startServer, rust } from '../test/backend.mjs';
-import { createBackup } from '../backup.mjs';
+import { legacyBackupFixture } from '../test/legacy-backup-fixture.mjs';
 
-assert(rust, 'Set LUMO_RUST_BIN to the native binary');
 const base = '/api/dashboard?layout=3';
 async function temp(t) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-native-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
-async function instance(t, dir, binary = rust) {
-  const server = await startServer(dir, 'native-test', 'My <Lumo>', binary);
+async function instance(t, dir) {
+  const server = await startServer(dir, 'native-test', 'My <Lumo>');
   t.after(server.close);
   const api = async (path, cookie, options = {}) => {
     const { method = 'GET', body, tag, status = 200 } = options;
@@ -36,22 +35,23 @@ function cli(dir, args, input) {
 const owner = { username: 'operator', password: randomBytes(24).toString('hex') };
 const member = { username: 'reader', password: randomBytes(24).toString('hex') };
 
-test('import a Node volume or backup, isolate SSR and cache, preserve sessions and invalidate them on restore', async t => {
+test('upgrade an older volume or backup, isolate SSR and preserve live sessions until restore', async t => {
   const dir = await temp(t);
-  const node = await instance(t, dir, null);
-  const code = (await readFile(join(dir, 'setup-code'), 'utf8')).trim();
-  const { cookie } = await node.api('/api/setup', null, { method: 'POST', body: { ...owner, code } });
-  await node.api('/api/users', cookie, { method: 'POST', body: member, status: 201 });
-  const original = await node.api(base, cookie);
-  original.data.apps.push({ id: 'one', name: 'Owner only', category: 'Tools', url: 'https://one.example.test/', icon: 'globe', description: '<b>literal</b>' });
-  original.data.cards.push({ id: 'movie', type: 'plex', metric: 'plays', size: 'small' });
-  const saved = await node.api(base, cookie, { method: 'PUT', body: original.data, tag: original.tag });
-  await node.close();
-  const backup = createBackup(dir, 'node');
+  const old = {
+    apps: [{ id: 'one', name: 'Owner only', category: 'Tools', url: 'https://one.example.test/', icon: 'globe', description: '<b>literal</b>' }],
+    favorites: ['one'],
+    widgets: ['apps', 'plex'],
+    theme: 'dark',
+  };
+  const { backup, cookie } = legacyBackupFixture(dir, owner, member, old);
   const native = await instance(t, dir);
+  assert.deepEqual((await native.api('/api/dashboard', cookie)).data, { ...old, widgets: ['apps'] });
+  assert.deepEqual((await native.api('/api/dashboard?layout=2', cookie)).data, old);
   const read = await native.api(base, cookie);
-  assert.deepEqual(read.data, saved.data);
-  assert.equal(read.tag, saved.tag);
+  assert.deepEqual(read.data, { ...old, cards: [
+    { id: 'apps', type: 'apps', size: 'medium' },
+    { id: 'plex', type: 'plex', size: 'medium' },
+  ], groups: [] });
   const login = async (server, body) => (await server.api('/api/login', null, { method: 'POST', body })).cookie;
   const reader = await login(native, member);
   for (const [session, privateContent] of [[cookie, true], [reader, false], [null, false]]) {
@@ -62,39 +62,33 @@ test('import a Node volume or backup, isolate SSR and cache, preserve sessions a
     assert.ok(!page.includes('<b>literal</b>'));
     assert.ok(!page.includes(owner.password));
     assert.match(page, /_bg\.wasm/);
-    assert.doesNotMatch(page, /react-dom|\/src\/main.tsx/);
   }
   assert.equal((await native.api(base, reader)).data.apps.length, 0);
   for (const [auth, expected] of [[reader, 403], [null, 401]]) {
     const res = await fetch(native.url + '/api/events', { headers: auth ? { cookie: auth } : {} });
     assert.equal(res.status, expected);
   }
-  const doc = { ...read.data, theme: 'light' };
+  const doc = { ...read.data, theme: 'light', cards: [
+    read.data.cards[0], { id: 'movie', type: 'plex', metric: 'plays', size: 'small' },
+  ] };
   const changed = await native.api(base, cookie, { method: 'PUT', tag: read.tag, body: doc });
   assert.notEqual(changed.tag, read.tag);
-  await native.api(base, cookie, { method: 'PUT', tag: read.tag, body: saved.data, status: 412 });
+  await native.api(base, cookie, { method: 'PUT', tag: read.tag, body: read.data, status: 412 });
   assert.equal((await native.api(base, cookie)).tag, changed.tag);
-  const nativeBackup = cli(dir, ['backup','create']);
+  const nativeBackup = cli(dir, ['backup', 'create']);
   await native.close();
   const again = await instance(t, dir);
-  assert.deepEqual((await again.api(base, cookie)).data, doc);
+  assert.deepEqual(await again.api(base, cookie), changed);
   await again.close();
-  const rollback = await instance(t, dir, null);
-  const old = await rollback.api(base, cookie);
-  assert.deepEqual(old.data, doc);
-  const revised = { ...old.data, theme: 'dark' };
-  await rollback.api(base, cookie, { method: 'PUT', body: revised, tag: old.tag });
-  await rollback.close();
-  const upgraded = await instance(t, dir);
-  assert.deepEqual((await upgraded.api(base, cookie)).data, revised);
-  await upgraded.close();
-  for (const [input, expected] of [[backup, saved.data], [nativeBackup, doc]]) {
+  for (const [input, expected] of [[backup, read.data], [nativeBackup, doc]]) {
     const destination = await temp(t);
-    cli(destination, ['backup','verify'], input);
-    cli(destination, ['backup','restore'], input);
+    cli(destination, ['backup', 'verify'], input);
+    cli(destination, ['backup', 'restore'], input);
     const restored = await instance(t, destination);
     await restored.api(base, cookie, { status: 401 });
+    await restored.api(base, reader, { status: 401 });
     assert.deepEqual((await restored.api(base, await login(restored, owner))).data, expected);
+    assert.deepEqual((await restored.api(base, await login(restored, member))).data.apps, []);
     await restored.close();
   }
 });

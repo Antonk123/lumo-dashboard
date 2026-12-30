@@ -59,7 +59,7 @@ fn app(id: &str) -> Value {
 async fn etags_match_node_with_input_field_order_and_number_formatting() {
     let db = database().await;
     let (_, initial) = read(&db, 1, true, "3").await.unwrap();
-    // These tags come from api.mjs with the same payload and SQLite user ID.
+    // These tags come from a previous release with the same payload and SQLite user ID.
     assert_eq!(
         initial,
         "\"223baf21bab6b47d84aff9968b78e46e66c53f44e30a5ce3bf0c5f41313a945b\""

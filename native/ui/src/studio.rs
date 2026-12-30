@@ -124,7 +124,6 @@ const LIBRARY: &[Widget] = &[
     },
 ];
 
-const SIZES: &[(&str, &str)] = &[("small", "Small"), ("medium", "Medium"), ("large", "Large")];
 const THRESHOLDS: &[(&str, &str)] = &[("5", "5%"), ("10", "10%"), ("15", "15%"), ("20", "20%")];
 const PERIODS: &[(&str, &str)] = &[("day", "24h"), ("week", "7d")];
 const PLEX_METRICS: &[(&str, &str)] = &[("streams", "Streams"), ("plays", "Plays")];
@@ -299,7 +298,6 @@ fn selected_monitors(a: &App, card: &Value) -> Vec<Value> {
 fn choose(card: &mut Value, field: &str, value: &str) {
     let kind = s(&card["type"]);
     let options = match (field, kind) {
-        ("size", _) => SIZES,
         ("threshold", "storage") => THRESHOLDS,
         ("period", "uptime") => PERIODS,
         ("metric", "plex") => PLEX_METRICS,
@@ -733,7 +731,6 @@ fn settings(a: &App, card: &Value) -> Markup {
     let kind = s(&card["type"]);
     let label = widget(kind).map_or(kind, |widget| widget.label);
     html! {
-        (choices("Size", "size", SIZES, s(&card["size"])))
         div class="ws-stage" {
             @if card["drives"].as_array().is_some_and(Vec::is_empty) {
                 p role="status" { "Choose a drive or use Automatic to preview storage." }
@@ -770,12 +767,12 @@ fn my_widgets(state: &State) -> Markup {
                     @let name = s(&card["name"]);
                     @let kind = s(&card["type"]);
                     @let label = if name.is_empty() { widget(kind).map_or(kind, |widget| widget.label) } else { name };
-                    @let group_label = if is_pinned { "Pinned".into() } else { format!("Page {}", 1 + i / 3) };
+                    @let group_label = if is_pinned { "Pinned".into() } else { format!("Page {}", 1 + i / crate::deck::PAGE_CAPACITY) };
                     div class="ws-row" {
                         button type="button" class="ws-title" aria-label=(format!("Edit {label}"))
                             data-act="studio-configure" data-id=(id) {
                             (label)
-                            small { (title(s(&card["size"]))) " · " (group_label) }
+                            small { (group_label) }
                         }
                         (row_actions("card", id, label, i, group.len(), html! {
                             button type="button" class="bare" autofocus[state.focus_id.as_deref() == Some(id)]
@@ -846,7 +843,7 @@ pub fn render(a: &App) -> Markup {
                         @if state.browse {
                             (library(state, full))
                         } @else {
-                            p { "Three cards per page. Pinned cards stay visible." }
+                            p { "Up to six cards per page. Pinned cards stay visible." }
                             (my_widgets(state))
                             button type="button" class="ws-add" data-act="studio-browse" {
                                 (icon("Plus")) " Add widget"
@@ -933,30 +930,39 @@ mod tests {
             json!([
                 { "id":"a", "type":"apps", "size":"medium" },
                 { "id":"s", "type":"storage", "size":"medium" },
-                { "id":"b", "type":"favorites", "size":"medium" }
+                { "id":"b", "type":"favorites", "size":"large" }
             ]),
         );
         a.show("Widgets", "");
         click(&mut a, "studio-card-move", "b", "up");
         assert_eq!(a.studio.draft[1]["id"], "s");
+        let rename = |a: &mut App, name: &str| {
+            handle(a, &Action {
+                kind: "input".into(),
+                name: "studio-name".into(),
+                value: name.into(),
+                ..Action::default()
+            });
+        };
         click(&mut a, "studio-configure", "b", "");
-        click(&mut a, "studio-choice", "size", "small");
+        rename(&mut a, "Discarded");
         assert!(matches!(
             click(&mut a, "studio-cancel", "", ""),
             Effect::Focus(_)
         ));
-        assert_eq!(a.studio.draft[0]["size"], "medium");
+        assert!(a.studio.draft[0]["name"].is_null());
         click(&mut a, "studio-configure", "b", "");
-        click(&mut a, "studio-choice", "size", "large");
+        rename(&mut a, "Saved");
         assert!(matches!(
             click(&mut a, "studio-apply", "", ""),
             Effect::Focus(_)
         ));
-        assert_eq!(a.data["cards"][2]["size"], "medium");
+        assert!(a.data["cards"][2]["name"].is_null());
         let Effect::Save(patch, true) = click(&mut a, "studio-save", "", "") else {
             panic!("expected save")
         };
         assert_eq!(patch["cards"][0]["id"], "b");
+        assert_eq!(patch["cards"][0]["name"], "Saved");
         assert_eq!(patch["cards"][0]["size"], "large");
         assert_eq!(patch["cards"][1]["id"], "s");
     }
@@ -1040,21 +1046,18 @@ mod tests {
     }
 
     #[test]
-    fn all_widget_types_preview_each_of_the_three_sizes() {
+    fn all_widget_types_have_an_adaptive_preview_without_a_size_control() {
         for widget in LIBRARY {
             let mut a = app(
                 true,
                 json!([{ "id":"card", "type":widget.kind, "size":"medium" }]),
             );
             a.show("Widgets", "card");
-            for (size, _) in SIZES {
-                click(&mut a, "studio-choice", "size", size);
-                let markup = render(&a).into_string();
-                assert!(markup.contains("class=\"ws-body\" data-panel=\"settings\""));
-                assert!(markup.contains("class=\"ws-preview\" inert"));
-                assert!(markup.contains(&format!("data-widget=\"{}\"", widget.kind)));
-                assert!(markup.contains(&format!("data-size=\"{size}\"")));
-            }
+            let markup = render(&a).into_string();
+            assert!(markup.contains("class=\"ws-body\" data-panel=\"settings\""));
+            assert!(markup.contains("class=\"ws-preview\" inert"));
+            assert!(markup.contains(&format!("data-widget=\"{}\"", widget.kind)));
+            assert!(!markup.contains("data-id=\"size\"") && !markup.contains("data-size="));
             assert_eq!(a.data["cards"][0]["size"], "medium");
         }
     }

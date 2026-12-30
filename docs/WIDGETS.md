@@ -4,15 +4,17 @@ Each account owns its shortcuts, groups and widget instances. Use **New group** 
 
 **Edit favorites** saves each change immediately. Search by app name, category, description or hostname. Pinned apps appear first in their dashboard order. The arrows move an app one position in the full list, even when search hides some pins.
 
-**Widgets** edits a draft. The library can add the same type multiple times. Overview cards page in sets of three. Storage and Proxmox stay visible when changing pages. Configure a storage card for up to three volumes; add another card to show more. Space is **free**, not used. Do not add two mounts of the same volume as separate capacity. Pick stable IDs so a missing disk never silently changes identity. Measured values are not substituted for missing samples. Standard accounts do not have access to operator telemetry.
+**Widgets** edits a draft. The library can add the same type multiple times. The dashboard shows up to six overview widgets per page. Use the arrows or swipe to change pages. **Cancel** discards your changes.
 
-Choose **Small**, **Medium** or **Large** in a widget’s settings. The live preview shows the draft card at a reduced scale. Larger cards have more height and take a larger share of the row. The exact width depends on the screen and neighbouring cards. Cards can grow to fit long names, warnings and drive readings. **Cancel** discards the change.
+Cards adjust automatically to the space available. Narrow screens show up to three compact tiles per row with an icon, title and primary reading. Wider cards can also show supporting readings and charts. Open any card for its full details and settings. Previously saved size choices no longer affect the layout.
+
+Uptime Kuma drops trailing zeroes and shows `<100 %` when a reading below 100 would otherwise round up to full availability.
 
 ## Choose the volumes on a Storage card
 
-Choose **Select drives** on the card. **Automatic** shows the app data filesystem followed by the first available operator volumes, up to three in total. For a fixed selection, remove a drive with the minus button before adding another if all three slots are occupied. This only changes your card, never the disks. Use the arrows to reorder drives and the label fields to rename them for this card.
+Storage and Proxmox stay visible when changing pages. Each selected drive gets its own card below the Storage heading. Choose **Select drives** to configure up to three volumes. **Automatic** shows the app data filesystem followed by the first available operator volumes. For a fixed selection, remove a drive with the minus button before adding another if all three slots are occupied. Use the arrows to reorder drives and the label fields to rename them for this card.
 
-Set the warning threshold as a percentage of *free* space. Choose **Save changes** when editing from the card, or **Apply** and then **Save widgets** when editing through the library. Your other cards and other users' selections stay separate.
+Set the warning threshold as a percentage of *free* space. Pick stable IDs so a missing volume keeps its place and shows **No data**. Avoid adding multiple mounts of the same volume as separate capacity. Choose **Save changes** when editing from the card, or **Apply** and then **Save widgets** when editing through the library. Other cards and other users' selections stay separate. Operator telemetry is available to administrators.
 
 ## Needs attention
 

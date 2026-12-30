@@ -6,7 +6,7 @@ use web_sys::{
 };
 
 thread_local! {
-    static OPENER:RefCell<Option<HtmlElement>>=const{RefCell::new(None)};
+    static OPENER:RefCell<Option<(HtmlElement, String)>>=const{RefCell::new(None)};
     static FOCUS:RefCell<Option<String>>=const{RefCell::new(None)};
 }
 pub fn focus(selector: String) {
@@ -101,7 +101,12 @@ pub fn render(doc: &Document, markup: &str, theme: &str) {
     let old = dialog(&root);
     let next = dialog(&temp);
     if old.is_none() && next.is_some() {
-        OPENER.with_borrow_mut(|o| *o = doc.active_element().and_then(|e| e.dyn_into().ok()));
+        OPENER.with_borrow_mut(|opener| {
+            *opener = doc.active_element().and_then(|el| {
+                let id = el.id();
+                el.dyn_into().ok().map(|control| (control, id))
+            });
+        });
     }
     if let Some(previous) = &old
         && let Some(d) = previous.dyn_ref::<HtmlDialogElement>()
@@ -126,9 +131,14 @@ pub fn render(doc: &Document, markup: &str, theme: &str) {
     }
     if old.is_some()
         && next.is_none()
-        && let Some(opener) = OPENER.take()
+        && let Some((opener, id)) = OPENER.take()
     {
-        let _ = opener.focus();
+        // A responsive deck can move the trigger to another grid slot.
+        if !id.is_empty() && let Some(current) = doc.get_element_by_id(&id) {
+            focus_element(current);
+        } else {
+            let _ = opener.focus();
+        }
     }
     if let Some(selector) = FOCUS.take()
         && let Ok(Some(el)) = doc.query_selector(&selector)

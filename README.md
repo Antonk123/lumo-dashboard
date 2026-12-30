@@ -16,7 +16,7 @@ docker compose -f compose.local.yaml up -d --build --wait
 docker compose -f compose.local.yaml exec lumo cat /app/data/setup-code
 ```
 
-Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose -f compose.local.yaml down`. Your local data survives. For a build without Docker or for the two React reference builds, see [Contributing](CONTRIBUTING.md).
+Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose -f compose.local.yaml down`. Your local data survives. For a build without Docker, see [Contributing](CONTRIBUTING.md).
 
 ## First launch
 

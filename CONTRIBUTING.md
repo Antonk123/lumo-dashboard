@@ -16,8 +16,6 @@ npm start            # http://127.0.0.1:8080, data in ./data
 
 Rebuild after changing source or assets. For local browser tests install the drivers with `npm ci --ignore-scripts` and `npx playwright install chromium`, then run `npm run test:ui`. The full `npm run check` wraps the Docker check above.
 
-The original Node and React app is available through `npm run check:reference` and `npm run start:reference` after installing npm dependencies. Run `npm run ui:driver` after the reference build with `LUMO_RUST_BIN` and `LUMO_NATIVE_UI` unset for its browser tests. Its image builds with `docker build --build-arg REVISION=local -f rust/node.Dockerfile .`. For the Rust server with React, see [the second reference build](rust/README.md). Use separate test data for each server.
-
 The Python tools need Python 3.11+ and urllib3 2.x for the collector.
 
 ```sh

@@ -1,4 +1,4 @@
-// Transport policy shared by the two Rust executables. Included in each server module.
+// HTTP policy and embedded assets for the Axum server.
 static DIST: Dir = include_dir!("$LUMO_DIST");
 const JSON: &str = "application/json; charset=utf-8";
 const BODY_LIMIT: usize = 256 * 1024;

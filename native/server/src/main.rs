@@ -1,12 +1,9 @@
 //! Native web server and explicit, isolated operator commands.
-#[path = "../../../rust/src/attention/mod.rs"]
 mod attention;
 mod auth;
-#[path = "../../../rust/src/backup.rs"]
 mod backup;
 mod collector;
 mod dashboard;
-#[path = "../../../rust/src/discovery.rs"]
 mod discovery;
 mod hermes;
 mod server;

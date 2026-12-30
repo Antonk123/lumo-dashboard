@@ -17,20 +17,23 @@ COPY native/server/Cargo.toml native/server/build.rs native/server/
 COPY native/server/src/main.rs native/server/src/
 COPY public public
 COPY src src
+# BuildKit may restore sources with older mtimes than a shared Cargo cache.
+# Refresh workspace entry points inside the locked build, keeping dependencies cached.
 RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
     --mount=type=cache,id=lumo-native-build,target=/target,sharing=locked \
+    touch native/core/src/lib.rs native/ui/src/lib.rs && \
     CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=4 sh native/build.sh --web-only
 
 FROM rust:1-alpine AS build
 RUN apk add --no-cache musl-dev ca-certificates perl make
 WORKDIR /work
 COPY native native
-COPY rust/src rust/src
 COPY --from=web /work/native/web native/web
 WORKDIR /work/native
 ARG TARGETARCH
 RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
     --mount=type=cache,id=lumo-native-server-${TARGETARCH},target=/target,sharing=locked \
+    touch core/src/lib.rs ui/src/lib.rs server/build.rs server/src/main.rs && \
     CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=4 cargo build --locked --release -p lumo-server && \
     cp /target/release/lumo /lumo
 
@@ -38,6 +41,7 @@ RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
 FROM build AS unit
 RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
     --mount=type=cache,id=lumo-native-server-${TARGETARCH},target=/target,sharing=locked \
+    touch core/src/lib.rs ui/src/lib.rs server/build.rs server/src/main.rs && \
     CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=4 cargo test --locked --workspace --release
 
 FROM alpine:3.25

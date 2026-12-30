@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import assert from 'node:assert/strict';
-import fsPromises, { mkdir, mkdtemp, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { syncBuiltinESMExports } from 'node:module';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { rust, startApi } from './backend.mjs';
+import { startApi } from './backend.mjs';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-api-'));
@@ -22,10 +21,10 @@ async function fixture(t) {
     await rm(dir, { recursive: true, force: true });
   });
   await restart();
-  const get = (url, cookie) => app.inject({ url: '/api/' + url, headers: cookie ? { cookie } : {} });
-  const send = (url, payload, headers = {}, remoteAddress = '127.0.0.1') =>
-    app.inject({
-      remoteAddress,
+  const get = (url, cookie) => app.request({ url: '/api/' + url, headers: cookie ? { cookie } : {} });
+  const send = (url, payload, headers = {}, localAddress) =>
+    app.request({
+      localAddress,
       method: ['dashboard', 'attention'].includes(url) ? 'PUT' : 'POST',
       url: '/api/' + url,
       payload,
@@ -596,40 +595,6 @@ async function alertFixture(t, feed) {
   };
 }
 
-// Let the real async reader parse the opened inode before changing the fixture.
-function onFirstDiscoveryClose(t, snapshotPath, change) {
-  const originalOpen = fsPromises.open;
-  let changed = false;
-  const method = t.mock.method(fsPromises, 'open', async (path, ...args) => {
-    const handle = await originalOpen(path, ...args);
-    if (path === snapshotPath && !changed) {
-      const close = handle.close.bind(handle);
-      handle.close = async () => {
-        changed = true;
-        try { await change(); } finally { await close(); }
-      };
-    }
-    return handle;
-  });
-  syncBuiltinESMExports();
-  t.after(() => { method.mock.restore(); syncBuiltinESMExports(); });
-  return () => changed;
-}
-
-test('attention Hermes rejects atomic replacement after the reviewed snapshot was opened', async t => {
-  if (rust) return t.skip('Node fs hook. Rust tests check snapshot identity directly.');
-  const alert = await alertFixture(t);
-  const replacement = `${alert.snapshotPath}.next`;
-  // Even identical bytes do not make a replaced inode the read admission source.
-  await writeFile(replacement, await readFile(alert.snapshotPath));
-  const changed = onFirstDiscoveryClose(t, alert.snapshotPath, () => rename(replacement, alert.snapshotPath));
-  const response = await alert.submit();
-  assert.equal(changed(), true);
-  denied(response, 412);
-  await assert.rejects(stat(alert.requestPath), { code: 'ENOENT' });
-  assert.equal((await alert.submit(await alert.read())).statusCode, 202);
-});
-
 test('attention Hermes does not accept a missing, invalid or already stale snapshot as a current preview', async t => {
   const alert = await alertFixture(t);
   await rm(alert.snapshotPath);
@@ -644,32 +609,6 @@ test('attention Hermes does not accept a missing, invalid or already stale snaps
   denied(await alert.submit(stale), 412);
   await assert.rejects(stat(alert.requestPath), { code: 'ENOENT' });
 });
-
-for (const boundary of ['snapshot', 'observation']) {
-  test(`attention Hermes rechecks the ${boundary} clock after the async read`, async t => {
-    if (rust) return t.skip('Node clock and fs hooks. Rust tests exercise the age boundaries.');
-    let now = Date.now();
-    t.mock.method(Date, 'now', () => now);
-    const observedAt = now - 300000;
-    const alert = await alertFixture(t, {
-      at: boundary === 'snapshot' ? observedAt : now - 1000,
-      monitors: [{ ...watchMonitor, group: false, observedAt, diagnostic: { kind: 'timeout' } }],
-    });
-    assert.match(alert.initial.shareContext, /Error: Timeout\nObserved at:/);
-    const changed = onFirstDiscoveryClose(t, alert.snapshotPath, () => { now += 1; });
-    const response = await alert.submit();
-    assert.equal(changed(), true);
-    denied(response, 412);
-    await assert.rejects(stat(alert.requestPath), { code: 'ENOENT' });
-    const refreshed = await alert.read();
-    if (boundary === 'snapshot') {
-      assert.equal(refreshed.state, 'stale');
-    } else {
-      assert.match(refreshed.shareContext, /Error: No error code supplied\nSnapshot at:/);
-      assert.equal((await alert.submit(refreshed)).statusCode, 202);
-    }
-  });
-}
 
 test('attention Hermes requires 1–600 UTF-8 bytes of safe visible text, not an escaped-body length', async t => {
   const f = await fixture(t), owner = cookieOf(await f.setup());
@@ -788,8 +727,8 @@ test('invalid usernames and passwords leave setup open; concurrent enrollment ha
 });
 
 test('a loopback address in the browser may use HTTP, also through a published container port', async (t) => {
-  const gateway = '172.18.0.1';
-  for (const peer of ['127.0.0.1', gateway]) {
+  const peers = process.platform === 'linux' ? ['127.0.0.1', '127.0.0.2'] : ['127.0.0.1'];
+  for (const peer of peers) {
     const f = await fixture(t);
     const body = { ...f.admin, code: await f.code() };
     for (const headers of [
@@ -810,7 +749,7 @@ test('a loopback address in the browser may use HTTP, also through a published c
   // A proxy that rewrites Host must not cost a client without an Origin its Secure cookie.
   const f = await fixture(t);
   await f.setup();
-  const res = await f.send('login', f.admin, { host: '127.0.0.1:3187' }, gateway);
+  const res = await f.send('login', f.admin, { host: '127.0.0.1:3187' }, peers.at(-1));
   assert.equal(res.statusCode, 200);
   assert.ok(res.headers['set-cookie'].includes('Secure'));
 });
@@ -834,14 +773,12 @@ test('login authenticates stored credentials; logout revokes the session server-
   assert.deepEqual(login.json(), { needsSetup: false, user: { username: f.admin.username, role: 'admin' } });
   assert.deepEqual((await f.get('session', fresh)).json(), login.json());
   const later = Date.now() + 12 * 60 * 60 * 1000;
-  if (rust) {
-    const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'));
-    try {
-      const { expires_at } = db.prepare('SELECT expires_at FROM sessions').get();
-      assert.ok(expires_at <= later && expires_at > later - 60_000);
-      db.exec('UPDATE sessions SET expires_at = 0');
-    } finally { db.close(); }
-  } else t.mock.method(Date, 'now', () => later);
+  const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'));
+  try {
+    const { expires_at } = db.prepare('SELECT expires_at FROM sessions').get();
+    assert.ok(expires_at <= later && expires_at > later - 60_000);
+    db.exec('UPDATE sessions SET expires_at = 0');
+  } finally { db.close(); }
   assert.equal((await f.get('session', fresh)).json().user, null);
   denied(await f.get('dashboard', fresh), 401);
 });
@@ -850,7 +787,11 @@ test('burst limits are per IP on login without limiting session reads', async (t
   const f = await fixture(t);
   for (let i = 0; i < 8; i++) denied(await f.send('login', {}), 400);
   denied(await f.send('login', {}), 429);
-  denied(await f.send('login', {}, {}, '192.0.2.2'), 400);
+  await t.test('a different TCP peer has a separate limit', {
+    skip: process.platform !== 'linux' && 'requires Linux loopback aliases',
+  }, async () => {
+    denied(await f.send('login', {}, {}, '127.0.0.2'), 400);
+  });
   assert.equal((await f.get('session')).statusCode, 200);
 });
 
