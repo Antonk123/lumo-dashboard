@@ -63,9 +63,15 @@ async function closeDetails() {
 }
 
 async function reload(state) {
-  const discovery = page.waitForResponse((response) => response.url() === home + 'api/discovery' && response.ok());
-  await page.reload();
-  assert.equal((await (await discovery).json()).state, state);
+  // Leave the previous document before observing requests from the new one.
+  await page.goto('about:blank');
+  const discovery = page.waitForRequest(home + 'api/discovery').then(async (request) => {
+    const response = await request.response();
+    assert.ok(response?.ok(), 'the new document must receive a discovery snapshot');
+    return response.json();
+  });
+  const [snapshot] = await Promise.all([discovery, page.goto(home)]);
+  assert.equal(snapshot.state, state);
   await widget('system').getByText('Online', { exact: true }).waitFor();
 }
 
