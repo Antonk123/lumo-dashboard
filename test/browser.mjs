@@ -301,7 +301,7 @@ try {
   await p.reload();
   await p.locator('article [data-brand=plex]').waitFor();
   await p.locator('article .app-status').filter({ hasText: 'Responding' }).waitFor();
-  await p.locator('[data-widget=storage]').getByText('Vault').waitFor();
+  await p.locator('[data-widget=storage]').getByText('Vault', { exact: true }).filter({ visible: true }).waitFor();
   assert.equal(await p.locator('[data-disk="Data volume"]').count(), 0);
   await p.locator('[data-widget=cluster]').getByText('4/5 online').waitFor();
   const saved = await p.evaluate(() => fetch('/api/dashboard').then((r) => r.json()));

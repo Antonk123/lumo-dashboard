@@ -39,6 +39,18 @@ const click = (name, root) => button(name, root).click();
 const studio = (name) => click(name, dialog());
 const fact = (panel, name) => panel.locator('.wd-facts').getByText(name, { exact: true }).locator('..').locator('dd');
 
+async function dashboard(replacement) {
+  const url = `${home}api/dashboard?layout=3`;
+  const current = await context.request.get(url);
+  assert.equal(current.status(), 200);
+  if (!replacement) return current.json();
+  const saved = await context.request.put(url, {
+    headers: { 'X-Lumo': '1', 'If-Match': current.headers().etag },
+    data: replacement,
+  });
+  assert.equal(saved.status(), 200);
+}
+
 async function details(name, type) {
   await click(`View ${name}`, widget(type));
   await dialog().waitFor();
@@ -226,7 +238,7 @@ test('a renamed metric opens from the keyboard and keeps its detail and focus ac
 
     const trigger = button(`View ${title}`, widget('ha'));
     assert.equal(await trigger.getAttribute('aria-haspopup'), 'dialog');
-    assert.equal(await trigger.evaluate(body => getComputedStyle(body).justifyContent), 'space-evenly');
+    assert.equal(await trigger.evaluate(body => getComputedStyle(body).alignContent), 'space-evenly');
     assert.match(await trigger.getAttribute('aria-description'), /0 °C/);
     assert.equal(await trigger.locator('.wd-value').innerText(), '0');
     assert.equal(await trigger.locator('em').innerText(), '°C');
@@ -238,6 +250,15 @@ test('a renamed metric opens from the keyboard and keeps its detail and focus ac
         return content.right <= area.right && content.bottom <= area.bottom;
       });
     }), 'the value and unit fit with a long title at 320px');
+    const offsets = await page.locator('.wd-cards > .wd-metric').evaluateAll(cards => cards.map(card =>
+      ['.wd-cap svg', '.wd-value'].map(selector =>
+        card.querySelector(selector).getBoundingClientRect().top - card.getBoundingClientRect().top,
+      ),
+    ));
+    for (const [icon, value] of offsets) {
+      assert.ok(Math.abs(icon - offsets[0][0]) < 1, 'icons align regardless of title length');
+      assert.ok(Math.abs(value - offsets[0][1]) < 1, 'values align even when a unit is absent');
+    }
     await trigger.focus();
     await page.keyboard.press('Enter');
     const panel = page.getByRole('dialog', { name: title, exact: true });
@@ -270,6 +291,96 @@ test('a renamed metric opens from the keyboard and keeps its detail and focus ac
   }
 });
 
+test('mobile reserves the second row before hydration without showing the desktop count', async () => {
+  const saved = await dashboard();
+  const ready = Promise.withResolvers();
+  const pending = await browser.newContext({
+    viewport: { width: 320, height: 640 }, serviceWorkers: 'block', storageState: await context.storageState(),
+  });
+  try {
+    await dashboard({ ...saved, cards: saved.cards.filter(card => card.type !== 'clock') });
+    await pending.route('**/*', async route => {
+      const url = route.request().url();
+      if (!url.startsWith(home)) return route.abort();
+      if (url.endsWith('_bg.wasm')) await ready.promise;
+      return route.continue();
+    });
+    const view = await pending.newPage();
+    await view.goto(home, { waitUntil: 'commit' });
+    const tiles = view.locator('.wd-cards > .wd-metric');
+    const storage = view.locator('[data-widget="storage"]');
+    const deck = view.locator('.widget-deck');
+    await view.locator('#root[inert] [data-widget="storage"]').waitFor();
+    await view.waitForFunction(() => getComputedStyle(document.querySelector('.wd-cards'), '::after').content === '""');
+    await view.evaluate(() => document.fonts.ready);
+    assert.equal(await tiles.count(), 3);
+    assert.equal(await view.locator('.wd-pager').isVisible(), false);
+    const before = (await storage.boundingBox()).y - (await deck.boundingBox()).y;
+    ready.resolve();
+    await tiles.nth(5).waitFor();
+    await view.locator('#root[data-ready=true]').waitFor();
+    assert.equal(await view.locator('.wd-pager').isVisible(), false);
+    const after = (await storage.boundingBox()).y - (await deck.boundingBox()).y;
+    assert.ok(Math.abs(after - before) <= 1, 'Storage stays put when the second metric row hydrates');
+  } finally {
+    ready.resolve();
+    await pending.close();
+    await dashboard(saved);
+  }
+});
+
+test('mobile Storage centers one to three equal squares with concise readings and accessible details', async () => {
+  const saved = await dashboard();
+  const name = 'Archive storage';
+  const label = 'West archive photo drive';
+  const volumes = [{ id: 'pool', label }, { id: 'cache' }, { id: 'unavailable' }];
+  const storage = widget('storage');
+  try {
+    await feed(fresh);
+    for (const count of [1, 2, 3]) {
+      const cards = saved.cards.map(card => card.type === 'storage'
+        ? { ...card, name, drives: volumes.slice(0, count) }
+        : card);
+      await dashboard({ ...saved, cards });
+      await page.setViewportSize({ width: 320, height: 768 });
+      await reload('fresh');
+      for (const width of [320, 495, 620]) {
+        await page.setViewportSize({ width, height: 768 });
+        const drives = await storage.locator('.wd-drives > button').evaluateAll(buttons => buttons.map(button => {
+          const { left, right, width, height } = button.getBoundingClientRect();
+          return { left, right, width, height };
+        }));
+        const metric = await page.locator('.wd-cards > .wd-metric').first().boundingBox();
+        const group = await storage.boundingBox();
+        assert.equal(drives.length, count);
+        assert.ok(drives.every(drive => Math.abs(drive.width - metric.width) < 1 && Math.abs(drive.width - drive.height) < 1));
+        assert.ok(Math.abs(drives[0].left + drives.at(-1).right - (2 * group.x + group.width)) < 1);
+        for (let i = 1; i < drives.length; i++) assert.ok(Math.abs(drives[i].left - drives[i - 1].right - 8) < 1);
+      }
+      await page.setViewportSize({ width: 320, height: 768 });
+      const warning = button(`View ${label} · Low space`, storage);
+      assert.equal(await warning.locator('.wd-drive-compact em').innerText(), 'GB · Low space');
+      if (count > 1) assert.equal(await button('View Cache', storage).locator('.wd-drive-compact em').innerText(), 'MB free');
+      if (count === 3) assert.equal(await button('View Unavailable', storage).locator('.wd-drive-compact em').innerText(), 'No data');
+    }
+    const warning = button(`View ${label} · Low space`, storage);
+    await warning.focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('dialog', { name: label, exact: true }).waitFor();
+    assert.equal(await fact(dialog(), 'Warning below').innerText(), '20%');
+    await closeDetails();
+    assert.ok(await warning.evaluate(element => element === document.activeElement));
+    await click(`Select drives for ${name}`, storage);
+    await dialog().getByRole('button', { name: 'Save changes', exact: true }).waitFor();
+    assert.equal(await dialog().locator('.ws-preview .wd-drive-compact').count(), 0);
+    await studio('Cancel');
+  } finally {
+    await dashboard(saved);
+    await page.setViewportSize(desktop);
+    await reload('fresh');
+  }
+});
+
 test('Storage keeps tiny positive capacities distinct from zero and preserves the threshold', async () => {
   await feed(fresh);
   await reload('fresh');
@@ -282,6 +393,9 @@ test('Storage keeps tiny positive capacities distinct from zero and preserves th
 
   const cache = button('View Cache', storage);
   assert.match(await cache.innerText(), /1 MB\s+· 20%/);
+  assert.deepEqual(await cache.evaluate(el => [...el.children]
+    .filter(child => !child.classList.contains('wd-drive-compact')).slice(-2)
+    .map(child => getComputedStyle(child).marginBottom)), ['4px', '0px']);
   assert.equal(await cache.getAttribute('data-low'), null);
   const panel = await details('Cache', 'storage');
   assert.match(await panel.locator('.wd-facts').innerText(), /Capacity\s+5 MB/);
@@ -424,8 +538,8 @@ test('all 16 widget types resize in the preview and after saving and reloading',
       assert.equal(box.size, size.toLowerCase(), key);
       assert.equal(box.overflow, false, key + ' ' + size);
       const old = prior.get(key);
-      const compact = typeof surface === 'number' && surface <= 620 && !['storage', 'cluster'].includes(box.type);
-      if (compact) assert.ok(Math.abs(box.width - box.height) <= 1, key + ' is square');
+      const compact = typeof surface === 'number' && surface <= 620 && box.type !== 'cluster';
+      if (compact && box.type !== 'storage') assert.ok(Math.abs(box.width - box.height) <= 1, key + ' is square');
       if (old && old.size !== box.size) {
         if (compact) assert.deepEqual([box.width, box.height], [old.width, old.height], key);
         else assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);

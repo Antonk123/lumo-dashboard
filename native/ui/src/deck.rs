@@ -1040,7 +1040,7 @@ fn storage_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
                     (icon("SlidersHorizontal"))
                 }
             }
-            div class="wd-drives" {
+            div class="wd-drives" data-deck-live[!preview] {
                 @for d in &disks {
                     @let label = format!("View {}{}", d.label, if d.low { " · Low space" } else { "" });
                     @let description = if let (Some(free), Some(_)) = (d.free, d.percent) {
@@ -1068,12 +1068,33 @@ fn storage_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
                             }
                         } @else { small { "No data" } }
                         (bar(d.percent))
+                        @if !preview { (compact_drive(d)) }
                     }
                 }
             }
             @if let Some(detail) = detail {
                 @let disk = disks.iter().find(|disk| &disk.id == detail);
                 (modal(a, card, disk.map_or(title, |d| d.label.as_str()), false, None, None, storage_detail(card, disk)))
+            }
+        }
+    }
+}
+
+fn compact_drive(drive: &Drive) -> Markup {
+    let (value, status) = if let (Some(free), Some(_)) = (drive.free, drive.percent) {
+        let space = capacity(free);
+        let (value, unit) = space.rsplit_once(' ').unwrap_or((space.as_str(), ""));
+        let status = if drive.low { "· Low space" } else { "free" };
+        (value.to_owned(), format!("{unit} {status}"))
+    } else {
+        ("—".into(), "No data".into())
+    };
+    html! {
+        span class="wd-body wd-drive-compact" {
+            span class="wd-cap" { (icon("HardDrive")) b { (&drive.label) } }
+            strong {
+                span class="wd-value" { (value) }
+                " " em { (status) }
             }
         }
     }
@@ -1333,7 +1354,7 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
     html! {
         div class="widget-deck" {
             @if !preview {
-                div class="wd-pager" hidden[pages <= 1] {
+                div class="wd-pager" data-mobile-pager[stats.len() > 6] hidden[pages <= 1] {
                     @if pages > 1 {
                         span aria-live="polite" aria-atomic="true" { (current + 1) " / " (pages) }
                         button type="button" aria-label="Previous widgets" data-act="deck-prev" { (icon("ChevronLeft")) }
@@ -1342,7 +1363,8 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
                 }
             }
             @if pages > 0 {
-                div class="wd-cards" data-deck-live[!preview] data-deck-swipe[!preview && pages > 1] {
+                div class="wd-cards" data-deck-live[!preview] data-deck-swipe[!preview && pages > 1]
+                    data-mobile-row[!preview && !a.compact_widgets && stats.len() > 3] {
                     @for card in stats.into_iter().skip(current * capacity).take(capacity) {
                         (metric_tile(a, card, feed, preview))
                     }
