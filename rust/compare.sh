@@ -8,7 +8,7 @@ rust_image=${RUST_IMAGE:-lumo:bench-rust}
 images=("$node_image" "$rust_image")
 if [[ -n ${NATIVE_IMAGE:-} ]]; then images+=("$NATIVE_IMAGE"); fi
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
-  docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$node_image" .
+  docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -f rust/node.Dockerfile -t "$node_image" .
   docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -f rust/Dockerfile -t "$rust_image" .
 fi
 id=

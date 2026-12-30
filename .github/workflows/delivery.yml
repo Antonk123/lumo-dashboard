@@ -15,7 +15,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,21 +24,22 @@ jobs:
         with:
           node-version: '26'
           package-manager-cache: false
-      - run: npm ci --ignore-scripts && npm run check
+      - name: Check the Node reference used for rollback tests
+        run: npm ci --ignore-scripts && npm run check:reference
       - run: python3 tools/test_collector.py
       - run: python3 -B -m unittest discover -s tools -p test_hermes_handoff.py
       - run: python3 -B tools/test_reconcile.py
-      - name: Exercise the browser on an isolated local volume
-        run: CHROMIUM=$(command -v google-chrome) npm run test:ui
-      - name: Test a clean Compose install and container replacement
-        run: |
-          docker build --build-arg REVISION="$GITHUB_SHA" -t lumo:test .
-          LUMO_IMAGE=lumo:test bash ci/smoke.sh
+      - name: Build Rust and WebAssembly
+        run: docker build --build-arg REVISION="$GITHUB_SHA" -t lumo:test .
+      - name: Test the Rust workspace, release API, rollback and browser workflows
+        run: NATIVE_IMAGE=lumo:test npm run check
+      - name: Test a clean Compose install, replacement and recovery
+        run: LUMO_IMAGE=lumo:test bash ci/smoke.sh
   publish:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 180
     concurrency: lumo-publish-${{ github.ref_name }}
     env:
       DOCKER_BUILD_RECORD_UPLOAD: 'false'
@@ -82,10 +83,7 @@ jobs:
           export LUMO_IMAGE="$IMAGE@$DIGEST"
           docker pull --platform linux/amd64 "$LUMO_IMAGE"
           bash ci/smoke.sh
-          docker run --rm --platform linux/arm64 --network none "$LUMO_IMAGE" node -e '
-            const fs = require("node:fs");
-            require("node:sqlite"); require("fastify"); require("@fastify/cookie"); require("@fastify/rate-limit");
-            if(process.arch !== "arm64" || fs.readFileSync("revision.txt", "utf8") !== process.argv[1]) process.exit(1);' "$GITHUB_SHA"
+          bash ci/verify-arm64.sh
           echo "Verified $LUMO_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           echo "Verified $LUMO_IMAGE"
       - name: Export a short-lived amd64 offline test copy

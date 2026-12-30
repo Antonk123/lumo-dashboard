@@ -15,13 +15,18 @@ cleanup() {
 }
 trap cleanup EXIT
 if [[ -z ${NATIVE_IMAGE:-} ]]; then
-  docker build -f native/Dockerfile --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+  docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
 fi
-docker build --target test-base -f rust/Dockerfile -t "$runner" .
+docker build --target unit --output type=cacheonly .
+docker build --target browser-base -f rust/Dockerfile -t "$runner" .
 container=$(docker create "$image")
 docker cp "$container:/lumo" "$scratch/lumo"
 docker rm -v "$container" >/dev/null
 container=
-docker run --rm --network none -e LUMO_NATIVE_UI=1 \
-  -v "$scratch/lumo:/lumo:ro" -v "$PWD/native/contract.mjs:/app/native/contract.mjs:ro" \
-  "$runner" node --test test/*.test.mjs rust/parity.mjs native/contract.mjs
+run_tests() {
+  docker run --rm --network none --shm-size=512m -e LUMO_NATIVE_UI=1 \
+    -v "$scratch/lumo:/lumo:ro" -v "$PWD/native/contract.mjs:/app/native/contract.mjs:ro" \
+    "$runner" "$@"
+}
+run_tests node --test test/*.test.mjs rust/parity.mjs native/contract.mjs
+run_tests npm run test:ui

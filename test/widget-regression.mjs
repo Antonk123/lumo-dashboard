@@ -1,4 +1,4 @@
-// Run after npm run build: CHROMIUM=/usr/bin/chromium node test/widget-regression.mjs
+// Run after npm run build: LUMO_RUST_BIN="$PWD/native/target/debug/lumo" LUMO_NATIVE_UI=1 node test/widget-regression.mjs
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';

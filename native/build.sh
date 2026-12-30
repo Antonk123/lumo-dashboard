@@ -1,6 +1,10 @@
 #!/bin/sh
 # Usage: sh native/build.sh [--release] (Rust, wasm32 target, wasm-bindgen-cli)
 set -eu
+case "${CARGO_TARGET_DIR:-}" in
+  ""|/*) ;;
+  *) CARGO_TARGET_DIR="$PWD/$CARGO_TARGET_DIR" ;;
+esac
 cd "$(dirname "$0")"
 : "${CARGO_TARGET_DIR:=$PWD/target}"
 export CARGO_TARGET_DIR

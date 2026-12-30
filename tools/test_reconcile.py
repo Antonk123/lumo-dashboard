@@ -1,3 +1,5 @@
+from copy import deepcopy
+from itertools import product
 import json
 import sys
 import tempfile
@@ -12,27 +14,63 @@ CFG = {'api': 'https://portainer.example.test/api', 'endpoint': 1, 'engine': 'en
        'name': 'lumo', 'port': 3187, 'label': 'My dashboard', 'tag': 'latest',
        'refs': ['refs/heads/main'], 'state': '/unused', 'keyFile': '/unused', 'keyName': 'PORTAINER_API_KEY'}
 A, B = 'sha256:' + 'a' * 64, 'sha256:' + 'b' * 64
+RUNTIMES = {
+    'node': {
+        'User': 'node', 'Entrypoint': ['docker-entrypoint.sh'], 'Cmd': ['node', 'server.mjs'],
+        'Healthcheck': {'Test': ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/healthz')"
+                                 ".then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]},
+    },
+    'rust': {
+        'User': '1000:1000', 'Entrypoint': None, 'Cmd': ['/lumo', 'serve'],
+        'Healthcheck': {'Test': ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1']},
+    },
+}
 
 
-def info(digest, ref='refs/heads/main', run='5', revision='c' * 40):
+def info(digest, ref='refs/heads/main', run='5', revision='c' * 40, runtime='node'):
     return {'Id': digest, 'RepoDigests': [CFG['repo'] + '@' + digest], 'Architecture': 'amd64', 'Os': 'linux',
-            'Config': {'User': 'node', 'Entrypoint': ['docker-entrypoint.sh'], 'Cmd': ['node', 'server.mjs'],
-                       'WorkingDir': '/app', 'Healthcheck': {'Test': r.HEALTH},
+            'Config': {**deepcopy(RUNTIMES[runtime]), 'WorkingDir': '/app', 'Volumes': None,
                        'Labels': {'org.opencontainers.image.source': CFG['source'],
                                   'org.opencontainers.image.revision': revision,
                                   'io.lumo.run': run, 'io.lumo.ref': ref}}}
 
 
+class DockerStatus(r.Portainer):
+    """Return local Docker-inspect fixtures without creating a Portainer client."""
+    def __init__(self, image_info, container_config):
+        self.cfg, self.docker = CFG, '/endpoints/1/docker'
+        digest, cid = image_info['Id'], 'd' * 64
+        ref = CFG['repo'] + '@' + digest
+        self.responses = {
+            '/containers/json?all=1': [{'Id': cid, 'Labels': {'com.docker.compose.project': CFG['name']}}],
+            '/containers/' + cid + '/json': {
+                'Name': '/lumo-lumo-1', 'Image': digest, 'Config': {**container_config, 'Image': ref},
+                'State': {'Running': True, 'Health': {'Status': 'healthy'}},
+                'HostConfig': {'PortBindings': {'8080/tcp': [{'HostIp': '127.0.0.1', 'HostPort': '3187'}]},
+                               'Privileged': False, 'ReadonlyRootfs': True, 'CapDrop': ['ALL'],
+                               'SecurityOpt': ['no-new-privileges:true']},
+                'Mounts': [{'Name': 'lumo_data', 'Destination': '/app/data'}],
+            },
+            '/images/' + ref + '/json': image_info,
+        }
+
+    def get(self, path):
+        return self.responses[path.removeprefix(self.docker)]
+
+
 class Fake:
     """Stands in for Portainer: one stack, a tag and a health switch."""
-    def __init__(self, installed, tagged, runs, healthy=lambda digest: True):
-        self.installed, self.tagged, self.runs, self.ok, self.puts = installed, tagged, runs, healthy, []
+    def __init__(self, installed, tagged, runs, healthy=lambda digest: True, runtimes=None):
+        self.installed, self.tagged, self.ok, self.puts = installed, tagged, healthy, []
+        self.images = {digest: info(digest, run=str(run), revision=digest[7:47],
+                                    runtime=(runtimes or {}).get(digest, 'node'))
+                       for digest, run in runs.items()}
 
     def current(self):
         return self.installed
 
     def inspect(self, digest):
-        return digest[7:47], self.runs[digest]
+        return r.image(CFG, self.images[digest], digest)
 
     def healthy(self, digest, sha):
         return self.installed == digest and self.ok(digest)
@@ -82,6 +120,56 @@ class Policy(unittest.TestCase):
             r.image(CFG, other, A)
         self.assertEqual(r.image({**CFG, 'refs': ['refs/heads/dev']}, info(A, ref='refs/heads/dev'), A)[1], 5)
 
+    def test_only_complete_runtime_signatures_are_allowed(self):
+        fields = tuple(RUNTIMES['node'])
+        for choices in product(RUNTIMES, repeat=len(fields)):
+            with self.subTest(choices=choices):
+                candidate = info(A)
+                candidate['Config'].update({field: deepcopy(RUNTIMES[profile][field])
+                                            for field, profile in zip(fields, choices)})
+                if len(set(choices)) == 1:
+                    self.assertEqual(r.image(CFG, candidate, A), ('c' * 40, 5))
+                else:
+                    with self.assertRaisesRegex(r.Stop, '^unexpected runtime$'):
+                        r.image(CFG, candidate, A)
+
+    def test_runtime_keeps_working_directory_volume_and_entrypoint_checks(self):
+        for profile in RUNTIMES:
+            for override in ({'WorkingDir': '/'}, {'Volumes': {'/app/data': {}}},
+                             {'Entrypoint': ['']}, {'Cmd': ['/lumo']}, {'Healthcheck': None}):
+                with self.subTest(profile=profile, override=override):
+                    candidate = info(A, runtime=profile)
+                    candidate['Config'].update(override)
+                    with self.assertRaisesRegex(r.Stop, '^unexpected runtime$'):
+                        r.image(CFG, candidate, A)
+        candidate = info(A, runtime='rust')
+        candidate['Config']['Entrypoint'] = []
+        self.assertEqual(r.image(CFG, candidate, A), ('c' * 40, 5))
+        del candidate['Config']['Entrypoint']
+        self.assertEqual(r.image(CFG, candidate, A), ('c' * 40, 5))
+        candidate = info(A)
+        del candidate['Config']['Entrypoint']
+        with self.assertRaisesRegex(r.Stop, '^unexpected runtime$'):
+            r.image(CFG, candidate, A)
+
+    def test_updater_keeps_the_existing_platform_and_repo_digest_checks(self):
+        for override in ({'Architecture': 'arm64'}, {'Os': 'windows'},
+                         {'RepoDigests': ['ghcr.io/other/fork@' + A]}):
+            with self.subTest(override=override), self.assertRaisesRegex(r.Stop, '^image mismatch$'):
+                r.image(CFG, {**info(A, runtime='rust'), **override}, A)
+
+    def test_healthy_container_must_use_its_image_runtime(self):
+        for installed, actual in product(RUNTIMES, repeat=2):
+            with self.subTest(installed=installed, actual=actual):
+                expected_image = info(A, runtime=installed)
+                container_config = info(A, runtime=actual)['Config']
+                if installed == 'rust':
+                    del expected_image['Config']['Entrypoint']
+                api = DockerStatus(expected_image, container_config)
+                self.assertEqual(api.healthy(A, 'c' * 40), installed == actual)
+                container_config['Healthcheck'] = RUNTIMES['rust' if actual == 'node' else 'node']['Healthcheck']
+                self.assertFalse(DockerStatus(expected_image, container_config).healthy(A, 'c' * 40))
+
 
 class Reconcile(unittest.TestCase):
     def run_once(self, api, state):
@@ -100,7 +188,7 @@ class Reconcile(unittest.TestCase):
         self.assertEqual((result['result'], api.puts, state), ('current', [], {'active': A}))
 
     def test_newer_build_is_deployed_and_recorded(self):
-        api = Fake(A, B, {A: 5, B: 6})
+        api = Fake(A, B, {A: 5, B: 6}, runtimes={A: 'node', B: 'rust'})
         result, state = self.run_once(api, {'active': A})
         self.assertEqual((result['result'], api.puts), ('deployed', [B]))
         self.assertEqual(state, {'active': B, 'previous': A})
@@ -111,7 +199,7 @@ class Reconcile(unittest.TestCase):
         self.assertEqual((result, api.puts, state), ('stale or replayed build', [], {'active': A}))
 
     def test_unhealthy_candidate_is_rolled_back_and_quarantined(self):
-        api = Fake(A, B, {A: 5, B: 6}, healthy=lambda digest: digest == A)
+        api = Fake(A, B, {A: 5, B: 6}, healthy=lambda digest: digest == A, runtimes={A: 'node', B: 'rust'})
         result, state = self.run_once(api, {'active': A})
         self.assertIn('candidate quarantined', result)
         self.assertEqual((api.puts, api.installed, state), ([B, A], A, {'active': A, 'rejected': B}))

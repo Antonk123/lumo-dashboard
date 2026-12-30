@@ -12,6 +12,6 @@ if [[ ${SKIP_BUILD:-0} != 1 ]]; then
     git archive 5747ba6 | tar -xf - -C "$base"
     docker build --build-arg REVISION=5747ba6 -t "$NODE_IMAGE" "$base"
     docker build --build-arg REVISION=5747ba6 -f "$base/rust/Dockerfile" -t "$RUST_IMAGE" "$base"
-    docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$NATIVE_IMAGE" -f native/Dockerfile .
+    docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$NATIVE_IMAGE" .
 fi
 SKIP_BUILD=1 bash rust/compare.sh

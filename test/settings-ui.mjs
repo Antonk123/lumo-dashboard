@@ -125,10 +125,16 @@ try {
     }
   }
   async function visitSources() {
-    const snapshot = p.waitForResponse(new URL('api/discovery', home).href);
-    await p.reload();
+    // Close the old document's event stream before waiting for a new discovery request.
+    await p.goto('about:blank');
+    const snapshot = p.waitForRequest(new URL('api/discovery', home).href).then(async (request) => {
+      const response = await request.response();
+      assert.equal(response?.status(), 200, 'the new document must receive a discovery snapshot');
+      return response.json();
+    });
+    const [feed] = await Promise.all([snapshot, p.goto(home)]);
     await btn('Settings').click(); await section('Sources').click();
-    return (await snapshot).json();
+    return feed;
   }
   const sourceRow = (title) => p.locator('.settings-row').filter({ has: p.getByText(title, { exact: true }) });
   async function collectorStatus() {

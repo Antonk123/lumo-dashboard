@@ -1,6 +1,6 @@
-# Lumo with Rust
+# Rust and React reference build
 
-The Rust server on this branch serves the existing React application. It runs Axum, bundled SQLite and the backup CLI in one executable. The client still builds with Node. The runtime image has no Node or npm dependency. The Python collector, updater and Hermes worker remain separate processes.
+For the default Rust and WebAssembly build see [native](../native/README.md). This comparison server serves the existing React application. It runs Axum, bundled SQLite and the backup CLI in one executable. The client still builds with Node. The runtime image has no Node or npm dependency. The Python collector, updater and Hermes worker remain separate processes.
 
 ## Try it locally
 
@@ -14,14 +14,14 @@ docker compose up -d --wait
 
 Open [the local dashboard](http://127.0.0.1:18080/). Enroll the first administrator with the single-use code in `/app/data/setup-code`. On macOS, copy it privately with `docker compose exec -T lumo cat /app/data/setup-code | pbcopy`. Stop with `docker compose down` in the same shell. The named volume survives that command.
 
-Use a separate test installation and synthetic data for comparisons. Back up any existing installation before trying a different image. The published Node images and the root Dockerfile remain the reference.
+Use a separate test installation and synthetic data for comparisons. Back up any existing installation before trying a different image. The [Node reference image](node.Dockerfile) is the baseline for this comparison.
 
 ## Runtime contract
 
 - `/lumo` serves the embedded client. `DATA_DIR`, `LUMO_LABEL`, `HOST`, `PORT` and `REVISION` control startup. The container runs as UID 1000, with only `/app/data` writable under Compose.
 - The SQLite schema, scrypt settings, cookie, session lifetime and setup file follow the Node version. Admin and standard accounts have separate dashboards. Writes update legacy widgets, integration layouts and layout 3 in one transaction. Follow the [rollback instructions](../docs/DELIVERY.md).
 - [Discovery](../docs/DISCOVERY.md), [Watchlist](../docs/WIDGETS.md) and [Ask Hermes](../docs/HERMES-HANDOFF.md) use the existing file formats and ownership rules. The ephemeral Hermes preview key changes on restart. Refresh the preview before submitting again.
-- For [backup and recovery](../docs/BACKUP.md), replace `node backup.mjs` with `/lumo backup` in the container commands. Commands are `create`, `verify` and `restore`. Keep backups private. Restore stages data for the next start. A restore invalidates sign-ins.
+- Follow [backup and recovery](../docs/BACKUP.md) with `/lumo backup`. Commands are `create`, `verify` and `restore`. Keep backups private. Restore stages data for the next start. A restore invalidates sign-ins.
 
 ## Verify the port
 
@@ -29,11 +29,11 @@ Use a separate test installation and synthetic data for comparisons. Back up any
 bash rust/check.sh
 ```
 
-The check builds the release executable and runs its Rust tests. A disposable Node container then drives the existing tests against a real Rust listener with `LUMO_RUST_BIN=/lumo`. Three Node-only tests that mock the JavaScript clock or file handles are skipped in this mode. Rust unit tests cover freshness at 300,000 and 300,001 ms and snapshot replacement before publication. The normal `npm run check` continues to run the complete original suite against Node. The browser stage runs the project's Chromium suite. Its standalone Attention component test uses a mock API on both backends.
+The check builds the release executable and runs its Rust tests. A disposable Node container then drives the existing tests against a real Rust listener with `LUMO_RUST_BIN=/lumo`. Three Node-only tests that mock the JavaScript clock or file handles are skipped in this mode. Rust unit tests cover freshness at 300,000 and 300,001 ms and snapshot replacement before publication. The reference check `npm run check:reference` continues to run the complete original suite against Node. The browser stage runs the project's Chromium suite. Its standalone Attention component test uses a mock API on both backends.
 
 [Cross-runtime tests](parity.mjs) exercise both directions on disposable data. They compare session continuity, role, layout projections and ETags, labels, telemetry, watchlists and backup round trips. The backup tests also resume an interrupted Node restore in Rust. No test sends a real Hermes request.
 
-For native development on Unix, first run `npm ci --ignore-scripts && npm run build` at the repository root. Then run `LUMO_DIST="$PWD/dist" cargo test --locked --manifest-path rust/Cargo.toml`. Rebuild the executable after changing assets. The Docker build invalidates the embedded client when the frontend changes.
+For native development on Unix, first run `npm ci --ignore-scripts && npm run build:reference` at the repository root. Then run `LUMO_DIST="$PWD/dist" cargo test --locked --manifest-path rust/Cargo.toml`. Rebuild the executable after changing assets. The Docker build invalidates the embedded client when the frontend changes.
 
 ## Compare
 
@@ -74,6 +74,6 @@ The main runs match the prototype harness, with no explicit Docker CPU, memory o
 
 The same React build was served by both images. All 16 outputs matched after decoding with identity, gzip and Brotli negotiation. Both images passed the Compose first-run, replacement and recovery exercise. The interoperability tests use synthetic data. Live providers and the external Hermes worker were not involved.
 
-This branch keeps the current Node delivery workflow. Run the Rust checks explicitly. The Rust JSON parser rejects lone UTF-16 surrogates, out-of-range numbers and excessive nesting. A malformed value in an otherwise usable discovery file can cause the whole feed to be marked invalid. Use the supported collector format.
+Use `bash rust/check.sh` to test this reference explicitly. The Rust JSON parser rejects lone UTF-16 surrogates, out-of-range numbers and excessive nesting. A malformed value in an otherwise usable discovery file can cause the whole feed to be marked invalid. Use the supported collector format.
 
 A separate [two-round trial](allocator-trial.csv) used `mimalloc` 0.1.52 (default features disabled) as the Rust global allocator on musl, with no other source changes. The executable served 4,873–4,969 reads/s but warm RSS reached 51.2 MiB and peak RSS reached 69.4 MiB. This trial was too short to draw general conclusions. The branch retains the system allocator for the smaller memory footprint.

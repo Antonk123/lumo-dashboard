@@ -22,7 +22,15 @@ import shlex
 import sys
 import time
 
-HEALTH = ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+NODE_RUNTIME = (
+    'node', ['docker-entrypoint.sh'], ['node', 'server.mjs'],
+    ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8080/healthz')"
+     ".then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"],
+)
+RUST_RUNTIME = (
+    '1000:1000', None, ['/lumo', 'serve'],
+    ['CMD-SHELL', 'wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1'],
+)
 TEMPLATE = """services:
   lumo:
     image: {repo}@{digest}
@@ -80,14 +88,24 @@ def digest_of(cfg, text):
     return m[1]
 
 
+def runtime(config):
+    """Return one complete allowed runtime for an image or a container."""
+    health = config.get('Healthcheck')
+    if config.get('WorkingDir') != '/app' or not isinstance(health, dict):
+        return None
+    entrypoint = config.get('Entrypoint')
+    # Docker can omit an unset entrypoint or represent it as null or an empty list.
+    signature = (config.get('User'), None if entrypoint == [] else entrypoint,
+                 config.get('Cmd'), health.get('Test'))
+    return signature if signature in (NODE_RUNTIME, RUST_RUNTIME) else None
+
+
 def image(cfg, info, digest):
     """Return (revision, run number) for an image this installation may run."""
     require(info['Id'] == digest and cfg['repo'] + '@' + digest in info['RepoDigests'] and
             info['Architecture'] == 'amd64' and info['Os'] == 'linux', 'image mismatch')
     c = info['Config']
-    require(c['User'] == 'node' and c['WorkingDir'] == '/app' and not c.get('Volumes') and
-            c['Cmd'] == ['node', 'server.mjs'] and c['Entrypoint'] == ['docker-entrypoint.sh'] and
-            c['Healthcheck']['Test'] == HEALTH, 'unexpected runtime')
+    require(not c.get('Volumes') and runtime(c) is not None, 'unexpected runtime')
     labels = c['Labels']
     revision, run = labels.get('org.opencontainers.image.revision', ''), labels.get('io.lumo.run', '')
     require(labels.get('org.opencontainers.image.source') == cfg['source'] and
@@ -130,9 +148,12 @@ class Portainer:
         require(self.get(self.docker + '/info')['ID'] == cfg['engine'], 'wrong Docker engine')
         return digest_of(cfg, self.get('/stacks/%d/file' % cfg['stack'])['StackFileContent'])
 
-    def inspect(self, digest):
+    def image_info(self, digest):
         compose(self.cfg, digest)
-        return image(self.cfg, self.get(self.docker + '/images/' + self.cfg['repo'] + '@' + digest + '/json'), digest)
+        return self.get(self.docker + '/images/' + self.cfg['repo'] + '@' + digest + '/json')
+
+    def inspect(self, digest):
+        return image(self.cfg, self.image_info(digest), digest)
 
     def pull(self, tag):
         cfg = self.cfg
@@ -159,15 +180,21 @@ class Portainer:
         require(re.fullmatch('[a-f0-9]{64}', cid), 'invalid container id')
         c = self.get(self.docker + '/containers/' + cid + '/json')
         conf, host = c['Config'], c['HostConfig']
-        return (c['Name'] == '/%s-lumo-1' % name and c['Image'] == digest and
+        signature = runtime(conf)
+        if not (signature is not None and
+                c['Name'] == '/%s-lumo-1' % name and c['Image'] == digest and
                 conf['Image'] == cfg['repo'] + '@' + digest and
                 conf['Labels']['org.opencontainers.image.revision'] == sha and
-                conf['Healthcheck']['Test'] == HEALTH and c['State']['Running'] and
-                c['State']['Health']['Status'] == 'healthy' and conf['User'] == 'node' and
+                c['State']['Running'] and c['State']['Health']['Status'] == 'healthy' and
                 host['PortBindings'] == {'8080/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(cfg['port'])}]} and
                 not host['Privileged'] and host['ReadonlyRootfs'] and host['CapDrop'] == ['ALL'] and
                 host['SecurityOpt'] == ['no-new-privileges:true'] and len(c['Mounts']) == 1 and
-                c['Mounts'][0]['Name'] == name + '_data' and c['Mounts'][0]['Destination'] == '/app/data')
+                c['Mounts'][0]['Name'] == name + '_data' and c['Mounts'][0]['Destination'] == '/app/data'):
+            return False
+        # A stack override must not switch even to the other supported runtime.
+        info = self.image_info(digest)
+        revision, _ = image(cfg, info, digest)
+        return revision == sha and runtime(info['Config']) == signature
 
     def replace(self, expected, target):
         require(self.current() == expected, 'concurrent stack change')

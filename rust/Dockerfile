@@ -6,7 +6,7 @@ RUN npm ci --ignore-scripts --no-fund --no-audit
 COPY index.html tsconfig.json ./
 COPY src ./src
 COPY public ./public
-RUN npm run build
+RUN npm run build:reference
 
 FROM rust:1-alpine AS build
 WORKDIR /work
@@ -35,15 +35,17 @@ USER node
 
 FROM test-base AS contract
 COPY --from=build /lumo /lumo
-CMD ["sh","-c","npm test && node --test rust/parity.mjs"]
+CMD ["sh","-c","npm run test:reference && node --test rust/parity.mjs"]
 
-FROM test-base AS browser
+FROM test-base AS browser-base
 USER root
 RUN apk add --no-cache chromium font-noto
 ENV CHROMIUM=/usr/bin/chromium
 USER node
+
+FROM browser-base AS browser
 COPY --from=build /lumo /lumo
-CMD ["npm","run","test:ui"]
+CMD ["npm","run","ui:driver"]
 
 FROM alpine:3.25
 ARG REVISION=local

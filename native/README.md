@@ -1,18 +1,10 @@
 # Lumo in Rust
 
-An experimental, self-hosted dashboard. The executable contains the web server, the rendered UI, static assets and separate operator commands. Production delivery and the root Dockerfile still use Node. Use synthetic data or a copy of an installation for evaluation.
+The default Lumo build contains the web server, the rendered UI, static assets and separate operator commands in one executable.
 
 ## Try it locally
 
-Run from the repository root with Docker and Compose.
-
-```sh
-docker build -f native/Dockerfile --build-arg REVISION="$(git rev-parse --short HEAD)" -t lumo:bench-native .
-export LUMO_IMAGE=lumo:bench-native LUMO_PORT=18081 COMPOSE_PROJECT_NAME=lumo-native-preview
-docker compose up -d --wait
-```
-
-Open [Lumo](http://127.0.0.1:18081/). The one-use setup code is in `/app/data/setup-code`. On macOS, copy it privately with `docker compose exec -T lumo cat /app/data/setup-code | pbcopy`. Stop with `docker compose down` in the same shell. The project volume survives. Back up before switching versions. Run one web server per volume.
+[Build the local Compose project](../README.md#run-this-checkout) from the repository root. Back up before switching versions. Run one web server per volume.
 
 ## Design
 
@@ -26,11 +18,11 @@ Open [Lumo](http://127.0.0.1:18081/). The one-use setup code is in `/app/data/se
 
 The default is `lumo serve`. The usual `DATA_DIR`, `HOST`, `PORT`, `LUMO_LABEL` and `REVISION` apply. Run `lumo doctor` to check storage, the embedded client and SQLite. Use `lumo backup > backup.gz`, `lumo backup verify < backup.gz` and `lumo restore backup.gz` with private files. Restore stages data for the next start. The [backup contract](../docs/BACKUP.md) also works with `/lumo backup create|verify|restore` in the container.
 
-Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web container with the [provider configuration](../docs/DISCOVERY.md) and a writable snapshot directory. Run `lumo hermes` separately to see the required spool, journal and worker arguments. Follow [the handoff protocol](../docs/HERMES-HANDOFF.md). The worker is optional. The existing Python delivery updater is specific to the published Node image.
+Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web container with the [provider configuration](../docs/DISCOVERY.md) and a writable snapshot directory. Run `lumo hermes` separately to see the required spool, journal and worker arguments. Follow [the handoff protocol](../docs/HERMES-HANDOFF.md). The worker is optional. Update the optional Python [delivery updater](../docs/DELIVERY.md) before switching from the Node image.
 
 ## Build and test
 
-On Unix, use Rust with the wasm32-unknown-unknown target and the wasm-bindgen CLI matching Cargo.lock. Docker handles these tools for the release image. Node and Chromium are only required for the comparative tests.
+On Unix, use Rust with the wasm32-unknown-unknown target and the wasm-bindgen CLI matching Cargo.lock. Docker handles these tools for the release image. Use Node for the test drivers and Chromium for the browser checks. The Docker suite supplies both.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -38,9 +30,10 @@ cargo install wasm-bindgen-cli --version 0.2.131 --locked --bin wasm-bindgen
 sh native/build.sh
 cargo test --locked --workspace --manifest-path native/Cargo.toml
 npm ci --ignore-scripts
-npm run build
 npx playwright install chromium
-LUMO_RUST_BIN="$PWD/native/target/debug/lumo" LUMO_NATIVE_UI=1 npm run test:ui
+npm run test:ui
+
+# With Docker
 bash native/check.sh
 bash native/compare.sh
 ```
