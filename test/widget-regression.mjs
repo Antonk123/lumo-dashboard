@@ -132,6 +132,150 @@ after(async () => {
   assert.deepEqual(external, [], 'requests outside the disposable app');
 });
 
+test('Preview every library entry without changing the saved selection', async () => {
+  const saved = await dashboard();
+  await click('Widgets');
+  await studio('Library');
+  const choices = await dialog().locator('[data-act=studio-add]').evaluateAll(nodes => nodes.map(n => n.ariaLabel.slice(4)));
+  assert.equal(choices.length, 16);
+  assert.equal(await dialog().locator('[data-act=studio-preview]').count(), choices.length);
+  for (const name of choices) {
+    await studio(`Preview ${name}`);
+    await dialog().locator('.wd-content').waitFor();
+    assert.ok((await dialog().locator('.wd-content').innerText()).trim());
+    await studio('Back to library');
+  }
+  await studio('Cancel');
+  await dialog().waitFor({ state: 'hidden' });
+  assert.deepEqual(await dashboard(), saved);
+});
+
+test('Four metric cards form balanced rows, including at tablet width', async () => {
+  const saved = await dashboard();
+  const cards = ['system', 'plex', 'dns', 'unifi'].map(type => ({ id: `balanced-${type}`, type, size: 'medium' }));
+  try {
+    await dashboard({ ...saved, cards });
+    await reload('fresh');
+    for (const [width, columns] of [[858, 2], [393, 2], [320, 2], [1440, 4]]) {
+      await page.setViewportSize({ width, height: 900 });
+      const tiles = await page.locator('.wd-cards > .wd-metric').evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+      assert.equal(tiles.length, 4);
+      assert.equal(tiles.filter(t => t.y === tiles[0].y).length, columns, `first row at ${width}px`);
+      assert.ok(tiles.every(t => Math.abs(t.width - tiles[0].width) < 1 && t.right <= width));
+    }
+  } finally {
+    await page.setViewportSize(desktop);
+    await dashboard(saved);
+    await reload('fresh');
+  }
+});
+
+test('Pi-hole keeps each card’s resolver across navigation and resets both on reload', async () => {
+  const saved = await dashboard();
+  const cards = [
+    { id: 'test-system', type: 'system', size: 'medium' },
+    { id: 'dns-a', type: 'dns', name: 'First Pi-hole', size: 'medium' },
+    { id: 'dns-b', type: 'dns', name: 'Second Pi-hole', size: 'medium' },
+  ];
+  const values = widget('dns').locator('.wd-value');
+  try {
+    await dashboard({ ...saved, cards });
+    await feed({ ...fresh, resolvers: [
+      { id: 'east', name: 'East DNS', queries: 100, blocked: 90 },
+      { id: 'west', name: 'West DNS', queries: 100, blocked: 10 },
+    ] });
+    await page.setViewportSize({ width: 393, height: 852 });
+    await reload('fresh');
+    for (const [name, resolver] of [['First Pi-hole', 'East DNS'], ['Second Pi-hole', 'West DNS']]) {
+      await click(resolver, await details(name, 'dns'));
+      await closeDetails();
+    }
+    assert.deepEqual(await values.allTextContents(), ['90', '10']);
+    for (const destination of ['Apps', 'Favorites', 'Settings']) {
+      await click(destination);
+      await widget('dns').first().waitFor({ state: 'hidden' });
+      await click('Home', page.locator('nav'));
+      await values.first().waitFor();
+      assert.deepEqual(await values.allTextContents(), ['90', '10'], `returning from ${destination}`);
+    }
+    await reload('fresh');
+    await values.first().filter({ hasText: '50' }).waitFor();
+    assert.deepEqual(await values.allTextContents(), ['50', '50']);
+  } finally {
+    await page.setViewportSize(desktop);
+    await dashboard(saved);
+    await feed(fresh);
+    await reload('fresh');
+  }
+});
+
+test('Widget insights use real samples, independent resolvers and private playback, then expire', async () => {
+  const saved = await dashboard();
+  const cards = ['system', 'plex', 'dns', 'unifi', 'backup', 'containers'].map(type => ({ id: `test-${type}`, type, size: 'medium' }));
+  const poster = 'data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+  const snapshot = {
+    ...fresh, metrics: { clients: 9, devices: 3, streams: 1, plays: 1 },
+    stats: { downloadMbps: 42, uploadMbps: 2, latencyMs: 8, blockedPercent: 90, backupOk: 3, backupFailed: 1, running: 8, stopped: 2 },
+    history: { clients: [6, 8, 9], downloadMbps: [3, 10, 42] },
+    resolvers: [{ id: 'one', name: 'East DNS', queries: 100, blocked: 90 }, { id: 'two', name: 'West DNS', queries: 900, blocked: 10 }],
+    playback: [{ viewer: 'Sample viewer', title: 'The <Night> Train', player: 'Cinema', state: 'paused', positionMs: 90000, durationMs: 180000, poster }],
+  };
+  try {
+    await dashboard({ ...saved, cards });
+    await feed(snapshot);
+    await reload('fresh');
+    const net = await details('UniFi', 'unifi');
+    assert.match(await net.innerText(), /Download trend/i);
+    assert.equal(await net.locator('svg.wd-chart').count(), 2);
+    await closeDetails();
+    assert.equal(await reading(widget('plex').locator('.wd-body > strong')), '1 stream');
+    const plex = await details('Plex', 'plex');
+    assert.match(await plex.innerText(), /Sample viewer.*The <Night> Train.*Cinema/s);
+    assert.equal(await plex.locator('progress').evaluate(el => el.position), 0.5);
+    await plex.locator('img').evaluate(el => el.decode());
+    await closeDetails();
+    const dns = await details('Pi-hole', 'dns');
+    assert.equal(await reading(dns.locator('.wd-summary > strong')), '10 %');
+    await click('East DNS', dns);
+    assert.equal(await reading(dns.locator('.wd-summary > strong')), '90 %');
+    await closeDetails();
+    assert.match(await widget('dns').innerText(), /East DNS/);
+    assert.match(await (await details('Backups', 'backup')).innerText(), /75%/);
+    await closeDetails();
+    assert.match(await (await details('Docker', 'containers')).innerText(), /80%/);
+    await closeDetails();
+    await feed({ ...snapshot, resolvers: [snapshot.resolvers[0], { id: 'two', name: 'West DNS' }] });
+    await reload('fresh');
+    assert.equal(await reading(widget('dns').locator('.wd-value')), '—');
+    await feed({ ...snapshot, metrics: { streams: 3, plays: 4 }, playback: [
+      ...snapshot.playback,
+      { viewer: 'Second', title: 'Daybreak', player: 'TV', state: 'playing', poster },
+      { viewer: 'Third', title: 'Short film', player: 'Browser', state: 'buffering' },
+    ] });
+    await reload('fresh');
+    await page.setViewportSize({ width: 320, height: 568 });
+    await details('Plex', 'plex');
+    assert.equal(await dialog().locator('.wi-session').count(), 3);
+    assert.equal(await dialog().locator('img').count(), 2);
+    assert.ok(await dialog().locator('.wd-content').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await closeDetails();
+    await feed({ ...snapshot, metrics: { streams: 0, plays: 4 }, playback: [] });
+    await reload('fresh');
+    assert.match(await (await details('Plex', 'plex')).innerText(), /Nothing playing right now/);
+    await closeDetails();
+    await page.setViewportSize(desktop);
+    await feed(snapshot, 400_000);
+    await reload('stale');
+    assert.doesNotMatch(await (await details('Plex', 'plex')).innerText(), /Sample viewer|Night/);
+    assert.equal(await dialog().locator('img').count(), 0);
+    await closeDetails();
+  } finally {
+    await dashboard(saved);
+    await feed(fresh);
+    await reload('fresh');
+  }
+});
+
 test('Home Assistant identifies a missing selected sensor without losing integration counts', async () => {
   await reload('fresh');
   await widget('ha').getByText('0 °C', { exact: true }).waitFor();

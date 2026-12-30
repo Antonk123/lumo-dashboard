@@ -11,6 +11,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - Version `0.5.0-dev.3`. There is no numbered stable release yet; `latest` is the newest accepted build.
 - Shipped: accounts and per-user dashboards, groups, searchable and reorderable favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a [Watchlist](WIDGETS.md#needs-attention) that can follow Kuma monitor deletions, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.
 - The dashboard requests its first metrics and discovery snapshot even when opened in a background tab. Periodic refresh resumes when visible.
+- **Widgets → Library** previews each permitted card and its details before adding it. Network trends, per-resolver counts and active playback depend on the optional [operator feed](DISCOVERY.md). Four-card pages use two or four columns.
 - Overview widgets and drive cards adjust to the available space. Mobile fits up to three tiles per row. Wider cards can show more readings and charts. Open tiles for full readings and settings. Storage and Proxmox stay visible while paging.
 - The [local Rust admin command](../native/README.md#manage-administrators) grants or revokes administrator access for existing accounts. A role change signs out that account.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).

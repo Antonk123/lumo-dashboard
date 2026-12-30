@@ -6,6 +6,12 @@ Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, n
 
 ## Optional operator feed
 
+Optional fields for the fresh administrator view only (same 512 KiB total snapshot limit):
+
+- `resolvers`: up to eight records with unique `id`, a distinct display `name`, and integer `queries` and `blocked` counts for the same interval. Keep unavailable sources present with just their ID and name so totals remain unknown. Do not send client names or domains. Omit the field for legacy `stats.blockedPercent`.
+- `playback`: up to 12 **current** sessions. Supply reviewed `viewer` and `player` labels (64 characters each), `title` (200), `state` (`playing`, `paused`, `buffering`) and optionally `quality`, `decision` (32 each), `positionMs` and `durationMs`. Lengths are in UTF-16 code units. Use only if **all** administrators may see these fields. Never include these rows in history, logs, backups or questions. The default collector does not provide them.
+- Optional `poster` on a session: re-encode on the trusted operator as a small static WebP without metadata (single VP8 or VP8L chunk, up to 320 × 480, 12 KiB decoded file), then prefix standard padded base64 with `data:image/webp;base64,`. No remote URLs, paths or access tokens. Missing artwork does not suppress the session.
+
 No provider connection is required to run the app or tests. A separately managed, trusted operator can publish `discovery.json` in the data directory. Run the collector on a trusted operator host, outside the Lumo web container, using a reviewed executable or script. Do **not** put a Docker socket, API key, network scanner or service configuration inside the web container. Do not schedule automatic execution of code pulled from a development branch. Keep the local configuration outside version control. The example uses fictional names.
 
 ```json

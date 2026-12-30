@@ -1,0 +1,38 @@
+.wi-panel {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.wi-panel .between { gap: 8px; flex-wrap: wrap; }
+.wi-panel small { color: var(--muted); line-height: 1.45; }
+.wi-panel .wd-bar { display: block; margin: 10px 0; height: 6px; }
+.wi-panel .wd-chart { display: block; height: 54px; width: 100%; margin: 10px 0; }
+.wi-trend .wd-chart { color: var(--accent); }
+.wi-trend + .wi-trend .wd-chart { color: #a197ee; }
+.wi-session, .wi-covers, .wi-sources { display: flex; align-items: center; gap: 14px; }
+.wi-session > div { flex: 1; min-width: 0; }
+.wi-session h3 { margin: 5px 0; font-size: 1rem; }
+.wi-session img, .wi-covers img {
+  aspect-ratio: 2 / 3;
+  width: clamp(54px, 16vw, 78px);
+  object-fit: cover;
+  border-radius: 9px;
+  box-shadow: 0 2px 6px #0003;
+}
+.wi-session progress { display: block; margin: 9px 0 4px; width: 100%; height: 6px; accent-color: var(--accent); }
+.wi-session .between small { text-transform: capitalize; }
+.wi-covers { gap: 0; height: 100%; justify-content: flex-end; }
+.wi-covers img { width: min(35%, 30px); border-radius: 4px; }
+.wi-covers img + img { margin-left: -6px; }
+.wi-sources { flex-wrap: wrap; gap: 6px; }
+.wi-sources button { min-height: 44px; padding: 8px 12px; max-width: 100%; overflow-wrap: anywhere; }
+.wi-sources [aria-pressed=true] { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
+@media (max-width: 380px) {
+  .wi-panel { padding: 10px; }
+  .wi-session { gap: 10px; }
+  .wi-session img { align-self: flex-start; }
+}
