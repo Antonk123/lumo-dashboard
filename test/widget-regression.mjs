@@ -1,13 +1,12 @@
-// Run after npm run build: CHROMIUM=/usr/bin/chromium node test/widget-regression.mjs
+// Run after npm run build: LUMO_RUST_BIN="$PWD/native/target/debug/lumo" LUMO_NATIVE_UI=1 node test/widget-regression.mjs
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 const data = await mkdtemp(join(tmpdir(), 'lumo-widget-regression-'));
 const feedPath = join(data, 'discovery.json');
@@ -60,10 +59,8 @@ async function reload(state) {
 
 before(async () => {
   await feed(fresh);
-  server = await createApp(data, 'a'.repeat(40));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  home = `http://127.0.0.1:${server.address().port}/`;
+  server = await startServer(data, 'a'.repeat(40));
+  home = `${server.url}/`;
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
   context = await browser.newContext({ viewport: desktop, serviceWorkers: 'block' });
   await context.route('**/*', (route) => {
@@ -111,7 +108,7 @@ before(async () => {
 
 after(async () => {
   await browser?.close();
-  if (server?.listening) await new Promise((resolve) => server.close(resolve));
+  await server?.close();
   await rm(data, { force: true, recursive: true });
   assert.deepEqual(errors, [], 'uncaught browser or console errors');
   assert.deepEqual(external, [], 'requests outside the disposable app');
@@ -326,6 +323,7 @@ test('all 16 widget types resize in the preview and after saving and reloading',
   assert.equal(titles.length, 16);
 
   const prior = new Map();
+  const widths = [320, 393, 496, 768, desktop.width];
   async function measure(root, surface, size) {
     const boxes = await root.locator('.wd-tile').evaluateAll(tiles => tiles.map(tile => ({
       type: tile.dataset.widget, size: tile.dataset.size,
@@ -360,13 +358,26 @@ test('all 16 widget types resize in the preview and after saving and reloading',
     await reload('fresh');
     for (let i = 0; i < 5; i++) {
       if (i) await click('Next widgets');
-      for (const width of [320, 393, 768, desktop.width]) {
+      for (const width of widths) {
         await page.setViewportSize({ width, height: desktop.height });
         await measure(page.locator('.widget-deck'), width, size);
+        if (i === 0 && width <= 620) {
+          const cards = await page.locator('.wd-cards > .wd-metric').evaluateAll(async tiles => {
+            await document.fonts.ready;
+            return tiles.map(tile => ({
+              type: tile.dataset.widget, top: tile.offsetTop, height: tile.offsetHeight,
+              hit: tile.querySelector('.wd-body').offsetHeight,
+            }));
+          });
+          assert.deepEqual(cards.map(card => card.type).sort(), ['apps', 'favorites', 'system']);
+          assert.equal(new Set(cards.map(card => card.top)).size, 1, 'basic metrics share one row');
+          assert.ok(cards.every(card => card.hit >= 44), 'keep tap targets usable');
+          if (size === 'Small') assert.ok(cards.every(card => card.height <= 72), 'compact summary row');
+        }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       }
     }
-    assert.equal(prior.size, 16 * 5);
+    assert.equal(prior.size, 16 * (widths.length + 1));
   }
 
   // With the other two cards unchanged, the size controls the share of the row.

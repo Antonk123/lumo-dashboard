@@ -6,7 +6,7 @@ Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, n
 
 ## Optional operator feed
 
-No provider connection is required to run the app or tests. A separately managed, trusted operator can publish `discovery.json` in the data directory. Do **not** put a Docker socket, API key, network scanner or service configuration inside Lumo. Do not schedule automatic execution of code pulled from a development branch. Keep a reviewed copy of `tools/collector.py` on a trusted host. Use Python 3.11+ with `urllib3` 2.x; pin reviewed dependencies in your deployment. Keep the local configuration outside version control. Example with fictional names:
+No provider connection is required to run the app or tests. A separately managed, trusted operator can publish `discovery.json` in the data directory. Run the collector on a trusted operator host, outside the Lumo web container, using a reviewed executable or script. Do **not** put a Docker socket, API key, network scanner or service configuration inside the web container. Do not schedule automatic execution of code pulled from a development branch. Keep the local configuration outside version control. The example uses fictional names.
 
 ```json
 {
@@ -23,14 +23,24 @@ No provider connection is required to run the app or tests. A separately managed
 }
 ```
 
-Remove unused providers. Use a protected operator environment and minimum necessary read permissions. Supply a valid bearer token for Nginx Proxy Manager; if your API uses expiring tokens, renew outside the collector. Set a UniFi site ID if you have multiple sites. Provider HTTPS is verified by default; `tlsName` can select an existing certificate name on a private HTTPS address. Do not opt into plain HTTP for credentials on untrusted networks. Only explicitly listed check URLs that are also in the catalog are requested, with no redirects or auth. Use safe read-only endpoints without side effects. An imported link cannot cause an HTTP probe.
+Remove unused providers. Use a protected operator environment and minimum necessary read permissions. Supply a valid bearer token for Nginx Proxy Manager. If your API uses expiring tokens, renew them outside the collector. Set a UniFi site ID if you have multiple sites. Provider HTTPS is verified by default. Use `tlsName` to select an existing certificate name on a private HTTPS address. Do not opt into plain HTTP for credentials on untrusted networks. Only explicitly listed check URLs that are also in the catalog are requested, with no redirects or auth. Use safe read-only endpoints without side effects. An imported link cannot cause an HTTP probe.
+
+Take one sample with the reviewed Rust executable on the operator host.
+
+```sh
+lumo collect /protected/collector.local.json /protected/output
+```
+
+For continuous sampling, add `--interval 60` to the same command. An attempt that fails leaves the previous snapshot in place. Interval mode keeps running and reloads the configuration on each attempt.
+
+The Python collector can publish the same feed for the current Rust image and for older Node images. Use a reviewed copy of `tools/collector.py` with Python 3.11+ and `urllib3` 2.x. Pin reviewed dependencies in your deployment.
 
 ```sh
 python3 tools/test_collector.py
 python3 tools/collector.py /protected/collector.local.json /protected/output
 ```
 
-Use a trusted directory not writable by the web process. Deliver the single generated file atomically as the app user, mode 0600, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes; the example CLI leaves the old feed in place on provider errors. For an alternative exporter, use the same schema with UTC milliseconds, at most 500 entries, 64 distinct disk options (three per card; see [Widgets](WIDGETS.md)) and 512 KiB in total:
+Use a trusted output directory outside the web container that the web process cannot write to. Deliver the single generated file atomically as the app user, mode `0600`, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes. An alternative exporter must use the schema below with UTC milliseconds, at most 500 entries, 64 distinct disk options (three per card, see [Widgets](WIDGETS.md)) and 512 KiB in total.
 
 ```json
 {"version":1,"at":1700000000000,"apps":[{"name":"Photos","url":"https://photos.example.test/","category":"Home","source":"Proxy","status":"up"}],"metrics":{"streams":0,"plays":5,"clients":7,"devices":2,"lights":1,"entities":150,"version":"2026.1"},"disks":[{"name":"Media","free":4000000000,"total":8000000000}]}

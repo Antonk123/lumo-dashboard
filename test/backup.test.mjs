@@ -10,13 +10,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { applyRestore, createBackup, stageRestore, verifyBackup } from '../backup.mjs';
-import { createApp } from '../server.mjs';
+import { rust, startServer } from './backend.mjs';
 
 const password = randomBytes(24).toString('hex');
 const headers = { 'x-lumo': '1', 'content-type': 'application/json' };
 const cli = fileURLToPath(new URL('../backup.mjs', import.meta.url));
 const run = (dir, command, input) =>
-  spawnSync(process.execPath, [cli, command], { input, env: { ...process.env, DATA_DIR: dir } });
+  spawnSync(rust || process.execPath, rust ? ['backup', command] : [cli, command], { input, env: { ...process.env, DATA_DIR: dir } });
 
 async function volume(t) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-backup-'));
@@ -24,17 +24,8 @@ async function volume(t) {
   return dir;
 }
 async function start(t, dir, label) {
-  const server = await createApp(dir, 'local', label);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const stop = async () => {
-    if (!server.listening) return;
-    server.closeAllConnections();
-    server.close();
-    await once(server, 'close');
-  };
+  const { url, close: stop } = await startServer(dir, 'local', label);
   t.after(stop);
-  const url = `http://127.0.0.1:${server.address().port}`;
   const post = (path, body) =>
     fetch(`${url}/api/${path}`, { method: 'POST', headers, body: JSON.stringify({ username: 'owner', password, ...body }) });
   const cookieOf = (res) => {
@@ -147,7 +138,11 @@ test('an interrupted restore continues at the next start, whichever step it stop
     } finally {
       fs.renameSync = real;
     }
-    if (!finished) applyRestore(target);
+    if (!finished && rust) {
+      // Interrupt the Node restore at each rename and let Rust resume it.
+      const resumed = await startServer(target, 'restart');
+      await resumed.close();
+    } else if (!finished) applyRestore(target);
     const previous = (await readdir(target)).filter((name) => name.startsWith('before-restore-'));
     assert.equal(previous.length, 1);
     for (const name of names) {
@@ -181,6 +176,10 @@ test('damaged, foreign and incomplete backups are refused without touching data'
   };
   const before = await readdir(dir);
   for (const [name, input] of Object.entries(bad)) {
+    if (rust) {
+      assert.equal(run(dir, 'verify', input).status, 1, name);
+      assert.equal(run(dir, 'restore', input).status, 1, name);
+    }
     assert.throws(() => verifyBackup(dir, input), Error, name);
     assert.throws(() => stageRestore(dir, input), Error, name);
   }

@@ -6,8 +6,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import Fastify from 'fastify';
-import { registerApi } from '../api.mjs';
+import { rust, startApi } from './backend.mjs';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-api-'));
@@ -16,8 +15,7 @@ async function fixture(t) {
   let app;
   async function restart() {
     await app?.close();
-    app = Fastify();
-    await registerApi(app, dir);
+    app = await startApi(dir);
   }
   t.after(async () => {
     await app?.close();
@@ -619,6 +617,7 @@ function onFirstDiscoveryClose(t, snapshotPath, change) {
 }
 
 test('attention Hermes rejects atomic replacement after the reviewed snapshot was opened', async t => {
+  if (rust) return t.skip('Node fs hook. Rust tests check snapshot identity directly.');
   const alert = await alertFixture(t);
   const replacement = `${alert.snapshotPath}.next`;
   // Even identical bytes do not make a replaced inode the read admission source.
@@ -648,6 +647,7 @@ test('attention Hermes does not accept a missing, invalid or already stale snaps
 
 for (const boundary of ['snapshot', 'observation']) {
   test(`attention Hermes rechecks the ${boundary} clock after the async read`, async t => {
+    if (rust) return t.skip('Node clock and fs hooks. Rust tests exercise the age boundaries.');
     let now = Date.now();
     t.mock.method(Date, 'now', () => now);
     const observedAt = now - 300000;
@@ -834,7 +834,14 @@ test('login authenticates stored credentials; logout revokes the session server-
   assert.deepEqual(login.json(), { needsSetup: false, user: { username: f.admin.username, role: 'admin' } });
   assert.deepEqual((await f.get('session', fresh)).json(), login.json());
   const later = Date.now() + 12 * 60 * 60 * 1000;
-  t.mock.method(Date, 'now', () => later);
+  if (rust) {
+    const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'));
+    try {
+      const { expires_at } = db.prepare('SELECT expires_at FROM sessions').get();
+      assert.ok(expires_at <= later && expires_at > later - 60_000);
+      db.exec('UPDATE sessions SET expires_at = 0');
+    } finally { db.close(); }
+  } else t.mock.method(Date, 'now', () => later);
   assert.equal((await f.get('session', fresh)).json().user, null);
   denied(await f.get('dashboard', fresh), 401);
 });

@@ -1,20 +1,17 @@
+import { startServer } from './backend.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { randomBytes } from 'node:crypto';
 
 const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url)));
 async function start(t, directory) {
-  const { createApp } = await import('../server.mjs');
-  const server = await createApp(directory, 'f'.repeat(40));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => server.listening && server.close());
-  return { server, url: `http://127.0.0.1:${server.address().port}` };
+  const server = await startServer(directory, 'f'.repeat(40));
+  t.after(() => server.close());
+  return { server, url: server.url };
 }
 async function volume(t) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-'));
@@ -31,9 +28,8 @@ test('health identifies this exact release, without caching or disclosing data',
 });
 test('first-run display setting survives replacing the server; no raw HTML', async t => {
   const dir = await volume(t);
-  const { createApp } = await import('../server.mjs');
-  const seed = await createApp(dir, 'a'.repeat(40), 'My <lab> $&');
-  seed.close();
+  const seed = await startServer(dir, 'a'.repeat(40), 'My <lab> $&');
+  await seed.close();
   const { url } = await start(t, dir);
   const res = await fetch(url);
   assert.equal(res.status, 200);
@@ -105,8 +101,7 @@ test('corrupt settings must not be overwritten on startup', async t => {
   const dir = await volume(t);
   const file = join(dir, 'settings.json');
   await writeFile(file, '{}');
-  const { createApp } = await import('../server.mjs');
-  await assert.rejects(createApp(dir, 'local'), /Invalid display label/);
+  await assert.rejects(startServer(dir, 'local'), /Invalid display label/);
   assert.equal(await readFile(file, 'utf8'), '{}');
 });
 
@@ -115,12 +110,9 @@ test('build outputs are compressed on request and stay cacheable', async (t) => 
   const { brotliDecompressSync, gunzipSync } = await import('node:zlib');
   const dir = await mkdtemp(join(tmpdir(), 'lumo-compress-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { createApp } = await import('../server.mjs');
-  const server = await createApp(dir, 'c'.repeat(40));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => server.listening && server.close());
-  const url = `http://127.0.0.1:${server.address().port}`;
+  const server = await startServer(dir, 'c'.repeat(40));
+  t.after(() => server.close());
+  const url = server.url;
   const script = (await (await fetch(url)).text()).match(/src="(\/assets\/[^"]+\.js)"/)[1];
   // node:http, because fetch decodes the body and hides the encoding in use.
   const get = (coding) =>

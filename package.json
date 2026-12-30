@@ -7,11 +7,16 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "start": "node server.mjs",
-    "test": "node --test test/*.test.mjs",
-    "check": "npm run build && node --check server.mjs && node --check backup.mjs && node --check smoke.mjs && npm test",
-    "build": "tsc --noEmit && vite build",
-    "test:ui": "node test/browser.mjs && node test/attention-ui.mjs && node test/settings-ui.mjs && node test/settings-ui.mjs --draft && node test/discover-regression.mjs && node test/widget-regression.mjs"
+    "start": "\"${CARGO_TARGET_DIR:-native/target}/debug/lumo\" serve",
+    "build": "sh native/build.sh",
+    "test": "cargo test --locked --workspace --manifest-path native/Cargo.toml",
+    "check": "bash native/check.sh",
+    "test:ui": "LUMO_RUST_BIN=\"${LUMO_RUST_BIN:-${CARGO_TARGET_DIR:-$PWD/native/target}/debug/lumo}\" LUMO_NATIVE_UI=1 npm run ui:driver",
+    "ui:driver": "node test/browser.mjs && node test/attention-ui.mjs && node test/settings-ui.mjs && node test/settings-ui.mjs --draft && node test/discover-regression.mjs && node test/widget-regression.mjs",
+    "start:reference": "node server.mjs",
+    "build:reference": "tsc --noEmit && vite build",
+    "test:reference": "node --test test/*.test.mjs",
+    "check:reference": "npm run build:reference && node --check server.mjs && node --check backup.mjs && node --check smoke.mjs && npm run test:reference"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",

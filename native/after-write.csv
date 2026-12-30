@@ -1,0 +1,16 @@
+backend,afterWriteMs,repeatMs
+node,0.502,0.425
+rust,0.484,0.434
+native,0.63,0.301
+rust,0.609,0.52
+native,0.518,0.274
+node,0.455,0.395
+native,0.746,0.385
+node,0.455,0.396
+rust,0.464,0.438
+node,0.425,0.391
+native,0.538,0.271
+rust,0.548,0.499
+rust,0.609,0.512
+node,0.408,0.368
+native,0.47,0.26
