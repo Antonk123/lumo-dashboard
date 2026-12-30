@@ -30,7 +30,6 @@ pub struct App {
     pub busy: bool,
     pub feed_pending: bool,
     pub feed_failed: bool,
-    pub compact_widgets: bool,
     pub page: String,
     pub panel: String,
     pub selected: String,

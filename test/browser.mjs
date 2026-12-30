@@ -34,11 +34,8 @@ try {
   await button('Create account');
   await p.getByText('Add your first app', { exact: true }).waitFor();
   await shot('empty');
-  const native = process.env.LUMO_NATIVE_UI === '1';
   const hostname = 'xn--bcher-kva.example.test';
-  const photosUrl = native
-    ? `https://${hostname}:8443/album/%C3%A5%20b?x=%E2%9C%93&y=%2F#%C3%A9`
-    : 'https://photos.example.test/';
+  const photosUrl = `https://${hostname}:8443/album/%C3%A5%20b?x=%E2%9C%93&y=%2F#%C3%A9`;
   const photosLink = `a[href="${photosUrl}"]`;
   const appSaves = [];
   const recordAppSave = (request) => {
@@ -46,33 +43,27 @@ try {
       appSaves.push(request.postDataJSON());
     }
   };
-  if (native) p.on('request', recordAppSave);
+  p.on('request', recordAppSave);
   await button('Add app');
   await fill('App name', 'Photos');
   await fill('Category', 'Home');
   await fill('Description', 'Our albums');
-  if (native) {
-    for (const bad of ['javascript:void(0)', 'https://user:password@example.test/']) {
-      await fill('URL', bad);
-      await button('Save app');
-      await p.getByText('Use a name, category and an HTTP or HTTPS address without credentials.').waitFor();
-    }
+  for (const bad of ['javascript:void(0)', 'https://user:password@example.test/']) {
+    await fill('URL', bad);
+    await button('Save app');
+    await p.getByText('Use a name, category and an HTTP or HTTPS address without credentials.').waitFor();
   }
-  await fill('URL', native ? 'HTTPS://Bücher.example.test:8443/album/å%20b?x=✓&y=%2F#é' : photosUrl);
+  await fill('URL', 'HTTPS://Bücher.example.test:8443/album/å%20b?x=✓&y=%2F#é');
   await button('Save app');
   await p.locator(photosLink).first().waitFor();
-  if (native) {
-    p.off('request', recordAppSave);
-    assert.equal(appSaves.length, 1, 'invalid shortcuts must be rejected before the API');
-    assert.equal(appSaves[0].apps[0].url, photosUrl, 'save the canonical address');
-  }
+  p.off('request', recordAppSave);
+  assert.equal(appSaves.length, 1, 'invalid shortcuts must be rejected before the API');
+  assert.equal(appSaves[0].apps[0].url, photosUrl, 'save the canonical address');
   await button('Favorite Photos');
   await p.locator('.dock a').waitFor();
   await button('New group');
   await fill('Group name', 'Library');
-  if (native) {
-    await p.getByRole('button', { name: 'Include Photos' }).getByText(hostname, { exact: true }).waitFor();
-  }
+  await p.getByRole('button', { name: 'Include Photos' }).getByText(hostname, { exact: true }).waitFor();
   await button('Include Photos');
   await button('Save group');
   await button('Open group Library');
@@ -89,12 +80,10 @@ try {
   await p.keyboard.press('Control+k');
   await fill('Search apps', 'albums');
   await p.locator('dialog a').waitFor();
-  if (native) {
-    await fill('Search apps', `${hostname.toUpperCase()} albums`);
-    await p.locator(`dialog ${photosLink}`).waitFor();
-    await fill('Search apps', `${hostname}:8443`);
-    await p.getByText('No matching apps.', { exact: true }).waitFor();
-  }
+  await fill('Search apps', `${hostname.toUpperCase()} albums`);
+  await p.locator(`dialog ${photosLink}`).waitFor();
+  await fill('Search apps', `${hostname}:8443`);
+  await p.getByText('No matching apps.', { exact: true }).waitFor();
   await p.keyboard.press('Escape');
   // A background-opened document must still perform its first refresh.
   const hidden = await context.newPage();
@@ -115,11 +104,9 @@ try {
   await button('Save widgets');
   await p
     .locator('[data-widget=storage]')
-    .getByText(/free of/)
+    .getByText(/\b(?:free|Low space)$/)
     .waitFor();
-  await button('Next widgets');
   await p.locator('[data-widget=clock]').waitFor();
-  await button('Previous widgets');
   await p.reload();
   await p.locator('.dock a').waitFor();
   await p.locator('[data-widget=storage]').waitFor();
@@ -263,7 +250,7 @@ try {
   await button('Add Uptime Kuma');
   await button('Configure Uptime Kuma');
   await button('7d');
-  await button(native ? 'Monitor TV' : 'Monitor Photos');
+  await button('Monitor TV');
   await button('Apply');
   await button('Save widgets');
   await p.locator('[data-disk=Media]').waitFor();
@@ -283,19 +270,16 @@ try {
   await p.getByText('Live usage is unavailable.').waitFor();
   await button('Back');
   await button('Close');
-  if (!native) await button('Next widgets');
   assert.match(await p.locator('[data-widget=plex]').innerText(), /0\s+streams/i);
   assert.match(await p.locator('[data-widget=ha]').innerText(), /4\s+lights/i);
   await shot('live-cards');
   await button('Next widgets');
   assert.match(await p.locator('[data-widget=unifi]').innerText(), /17\s+clients/i);
-  assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\.00/);
-  if (native) {
-    await p.locator('[data-widget=uptime] .wd-alert-mark').waitFor({ state: 'visible' });
-    await p.locator('[data-widget=uptime] .wd-chart').waitFor({ state: 'hidden' });
-  }
+  assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\s+%/);
+  await p.locator('[data-widget=uptime] .wd-alert-mark').waitFor({ state: 'visible' });
+  await p.locator('[data-widget=uptime] .wd-chart').waitFor({ state: 'hidden' });
   await button('View Uptime Kuma');
-  if (native) await p.locator('dialog .wd-summary .wd-chart').waitFor({ state: 'visible' });
+  await p.locator('dialog .wd-summary .wd-chart').waitFor({ state: 'visible' });
   assert.deepEqual(await p.locator('.wd-legend span').allTextContents(), ['Up', 'Failure', 'Unknown or partial', 'No samples']);
   await button('Close');
   await p.reload();

@@ -1,4 +1,4 @@
-// Run after npm run build: LUMO_RUST_BIN="$PWD/native/target/debug/lumo" LUMO_NATIVE_UI=1 node test/widget-regression.mjs
+// Run after npm run build: node test/widget-regression.mjs
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -38,6 +38,7 @@ const button = (name, root = page) => root.getByRole('button', { name, exact: tr
 const click = (name, root) => button(name, root).click();
 const studio = (name) => click(name, dialog());
 const fact = (panel, name) => panel.locator('.wd-facts').getByText(name, { exact: true }).locator('..').locator('dd');
+const reading = async (value) => (await value.innerText()).replace(/\s+/g, ' ').trim();
 
 async function dashboard(replacement) {
   const url = `${home}api/dashboard?layout=3`;
@@ -117,9 +118,6 @@ before(async () => {
   await studio('Add Internet');
   await studio('Library');
   await studio('Add Downloads');
-  await studio('Configure Downloads');
-  await studio('Small');
-  await studio('Apply');
   await studio('Library');
   await studio('Add UTC clock');
   await studio('Save widgets');
@@ -136,22 +134,20 @@ after(async () => {
 
 test('Home Assistant identifies a missing selected sensor without losing integration counts', async () => {
   await reload('fresh');
-  await click('Next widgets');
   await widget('ha').getByText('0 °C', { exact: true }).waitFor();
-  await widget('ha').getByText('Cold room', { exact: true }).waitFor();
+  assert.match(await widget('ha').locator('.wd-body').getAttribute('aria-description'), /Cold room/);
 
   await feed({ ...fresh, sensors: [{ id: 'hall', name: 'Hall', value: 20, unit: '°C' }] });
   await reload('fresh');
-  await click('Next widgets');
   const panel = await details('Home Assistant', 'ha');
   await panel.getByText('Lights on', { exact: true }).waitFor();
   assert.match(await panel.locator('.wd-facts').innerText(), /Lights on\s+4.*Entities\s+12.*Hall\s+20 °C/s);
-  assert.match(await widget('ha').locator('.wd-body').innerText(), /—.*Configured sensor unavailable/s);
+  assert.match(await widget('ha').locator('.wd-body').getAttribute('aria-description'), /Configured sensor unavailable/);
   assert.match(await panel.locator('.wd-summary').innerText(), /—.*Configured sensor unavailable/s);
   await closeDetails();
 });
 
-test('mobile shows two rows of squares, then a same-size lone widget after a swipe', async () => {
+test('mobile shows the next page and announces the page count after a swipe', async () => {
   const cdp = await context.newCDPSession(page);
   const status = page.locator('.wd-pager [aria-live="polite"]');
   const tiles = page.locator('.wd-cards > .wd-metric');
@@ -161,7 +157,8 @@ test('mobile shows two rows of squares, then a same-size lone widget after a swi
   }));
   try {
     await feed(fresh);
-    for (const viewport of [{ width: 495, height: 852 }, { width: 393, height: 852 }, { width: 320, height: 568 }]) {
+    const viewports = [{ width: 495, height: 852 }, { width: 393, height: 852 }, { width: 320, height: 568 }];
+    for (const viewport of viewports) {
       await page.setViewportSize(viewport);
       await reload('fresh');
       assert.equal(await status.isVisible(), true, `page counter is hidden at ${viewport.width}px`);
@@ -176,10 +173,6 @@ test('mobile shows two rows of squares, then a same-size lone widget after a swi
         assert.ok(Math.abs(tile.width - tile.height) < 1, 'each metric tile is square');
         assert.ok(Math.abs(tile.width - first[0].width) < 1 && tile.hit >= 44);
       }
-      const { x: gridLeft, width: gridWidth } = await page.locator('.wd-cards').boundingBox();
-      const storage = await widget('storage').boundingBox();
-      assert.equal(storage.x, gridLeft, 'Storage aligns with the grid');
-      assert.equal(storage.width, gridWidth, 'Storage stays full width');
       const { x, y, width, height } = await page.locator('.wd-cards').boundingBox();
       const touchY = Math.round(y + height / 4);
       const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
@@ -196,7 +189,7 @@ test('mobile shows two rows of squares, then a same-size lone widget after a swi
       assert.equal(last.length, 1);
       assert.ok(Math.abs(last[0].width - first[0].width) < 1);
       assert.ok(Math.abs(last[0].height - first[0].height) < 1);
-      assert.equal(last[0].x, first[0].x, 'the last page keeps the same columns');
+      assert.ok(Math.abs(last[0].x + last[0].width / 2 - (x + width / 2)) < 1, 'the last tile is centered');
       assert.ok(await widget('storage').isVisible());
       const { nodes } = await cdp.send('Accessibility.getFullAXTree');
       const byId = new Map(nodes.map((node) => [node.nodeId, node]));
@@ -274,9 +267,9 @@ test('a renamed metric opens from the keyboard and keeps its detail and focus ac
     const close = button('Close', panel);
     await close.focus();
 
-    for (const [width, count] of [[621, '2 / 3'], [620, '1 / 2'], [621, '2 / 3']]) {
+    for (const width of [850, 495, 850]) {
       await page.setViewportSize({ width, height: 640 });
-      await page.locator('.wd-pager').getByText(count, { exact: true }).waitFor();
+      await page.locator('.wd-pager').getByText('1 / 2', { exact: true }).waitFor();
       assert.ok(await panel.evaluate((element, before) => element === before && element.open, openNode));
       assert.ok(await close.evaluate(element => element === document.activeElement));
     }
@@ -297,7 +290,7 @@ test('a renamed metric opens from the keyboard and keeps its detail and focus ac
   }
 });
 
-test('mobile reserves the second row before hydration without showing the desktop count', async () => {
+test('mobile renders the same six squares before and after hydration', async () => {
   const saved = await dashboard();
   const ready = Promise.withResolvers();
   const pending = await browser.newContext({
@@ -317,9 +310,9 @@ test('mobile reserves the second row before hydration without showing the deskto
     const storage = view.locator('[data-widget="storage"]');
     const deck = view.locator('.widget-deck');
     await view.locator('#root[inert] [data-widget="storage"]').waitFor();
-    await view.waitForFunction(() => getComputedStyle(document.querySelector('.wd-cards'), '::after').content === '""');
+    await view.waitForFunction(() => getComputedStyle(document.querySelector('.wd-cards')).flexWrap === 'wrap');
     await view.evaluate(() => document.fonts.ready);
-    assert.equal(await tiles.count(), 3);
+    assert.equal(await tiles.count(), 6);
     assert.equal(await view.locator('.wd-pager').isVisible(), false);
     const before = (await storage.boundingBox()).y - (await deck.boundingBox()).y;
     ready.resolve();
@@ -327,7 +320,7 @@ test('mobile reserves the second row before hydration without showing the deskto
     await view.locator('#root[data-ready=true]').waitFor();
     assert.equal(await view.locator('.wd-pager').isVisible(), false);
     const after = (await storage.boundingBox()).y - (await deck.boundingBox()).y;
-    assert.ok(Math.abs(after - before) <= 1, 'Storage stays put when the second metric row hydrates');
+    assert.ok(Math.abs(after - before) <= 1, 'Storage stays put during hydration');
   } finally {
     ready.resolve();
     await pending.close();
@@ -365,9 +358,9 @@ test('mobile Storage centers one to three equal squares with concise readings an
       }
       await page.setViewportSize({ width: 320, height: 768 });
       const warning = button(`View ${label} · Low space`, storage);
-      assert.equal(await warning.locator('.wd-drive-compact em').innerText(), 'GB · Low space');
-      if (count > 1) assert.equal(await button('View Cache', storage).locator('.wd-drive-compact em').innerText(), 'MB free');
-      if (count === 3) assert.equal(await button('View Unavailable', storage).locator('.wd-drive-compact em').innerText(), 'No data');
+      assert.equal(await warning.locator('.wd-drive-summary em').innerText(), 'GB · Low space');
+      if (count > 1) assert.equal(await button('View Cache', storage).locator('.wd-drive-summary em').innerText(), 'MB free');
+      if (count === 3) assert.equal(await button('View Unavailable', storage).locator('.wd-drive-summary em').innerText(), 'No data');
     }
     const warning = button(`View ${label} · Low space`, storage);
     await warning.focus();
@@ -378,7 +371,7 @@ test('mobile Storage centers one to three equal squares with concise readings an
     assert.ok(await warning.evaluate(element => element === document.activeElement));
     await click(`Select drives for ${name}`, storage);
     await dialog().getByRole('button', { name: 'Save changes', exact: true }).waitFor();
-    assert.equal(await dialog().locator('.ws-preview .wd-drive-compact').count(), 0);
+    assert.equal(await dialog().locator('.ws-preview .wd-drive-summary').count(), 3);
     await studio('Cancel');
   } finally {
     await dashboard(saved);
@@ -398,17 +391,15 @@ test('Storage keeps tiny positive capacities distinct from zero and preserves th
   await closeDetails();
 
   const cache = button('View Cache', storage);
-  assert.match(await cache.innerText(), /1 MB\s+· 20%/);
-  assert.deepEqual(await cache.evaluate(el => [...el.children]
-    .filter(child => !child.classList.contains('wd-drive-compact')).slice(-2)
-    .map(child => getComputedStyle(child).marginBottom)), ['4px', '0px']);
+  assert.match(await cache.innerText(), /1\s+MB free/);
   assert.equal(await cache.getAttribute('data-low'), null);
   const panel = await details('Cache', 'storage');
+  assert.equal(await fact(panel, 'Free space').innerText(), '20%');
   assert.match(await panel.locator('.wd-facts').innerText(), /Capacity\s+5 MB/);
   await closeDetails();
 
   const scratch = button('View Scratch · Low space', storage);
-  assert.match(await scratch.innerText(), /5 KB.*<0\.01%/s);
+  assert.match(await scratch.innerText(), /5\s+KB · Low space/);
   await scratch.click();
   assert.equal(await fact(dialog(), 'Free space').innerText(), '<0.01%');
   assert.match(await dialog().locator('.wd-facts').innerText(), /Capacity\s+1 GB/);
@@ -419,15 +410,38 @@ test('Internet uses the same download precision in the headline and details', as
   for (const [downloadMbps, expected] of [[233.456, '233.46 Mbit/s'], [0, '0 Mbit/s']]) {
     await feed({ ...fresh, stats: { downloadMbps, uploadMbps: 22.225, latencyMs: 0 } });
     await reload('fresh');
-    await click('Next widgets');
     const panel = await details('Internet', 'wan');
     const facts = panel.locator('.wd-facts');
     assert.match(await facts.innerText(), /Upload\s+22\.23 Mbit\/s.*Latency\s+0 ms/s);
     const detail = await fact(panel, 'Download').innerText();
     assert.equal(detail, expected);
-    assert.equal(await widget('wan').locator('.wd-body > strong').innerText(), detail);
-    assert.equal(await panel.locator('.wd-summary > strong').innerText(), detail);
+    assert.equal(await reading(widget('wan').locator('.wd-body > strong')), detail);
+    assert.equal(await reading(panel.locator('.wd-summary > strong')), detail);
     await closeDetails();
+  }
+});
+
+test('Uptime Kuma trims insignificant zeroes and keeps just-below-full availability visible', async () => {
+  const saved = await dashboard();
+  try {
+    await dashboard({ ...saved, cards: [
+      { id: 'check-uptime', type: 'uptime', size: 'medium' },
+      ...saved.cards,
+    ] });
+    for (const [up, down, expected] of [[100, 0, '100 %'], [1999, 1, '99.95 %'], [99999, 1, '<100 %']]) {
+      await feed({ ...fresh, monitors: [{ id: 'check', name: 'Check', state: 'up',
+        day: { up, down, bars: 'u'.repeat(24) },
+      }] });
+      await reload('fresh');
+      const headline = widget('uptime').locator('.wd-body > strong');
+      await headline.getByText(expected.split(' ')[0], { exact: true }).waitFor();
+      assert.equal(await reading(headline), expected);
+      const panel = await details('Uptime Kuma', 'uptime');
+      assert.equal(await reading(panel.locator('.wd-summary > strong')), expected);
+      await closeDetails();
+    }
+  } finally {
+    await dashboard(saved);
   }
 });
 
@@ -467,10 +481,9 @@ test('Downloads preserves real zeroes, including a queue reading without a rate'
   ]) {
     await feed({ ...fresh, stats });
     await reload('fresh');
-    await click('Next widgets');
     await widget('ha').getByText('0 °C', { exact: true }).waitFor();
     const body = widget('download').locator('.wd-body');
-    assert.equal(await body.locator('strong').innerText(), headline);
+    assert.equal(await reading(body.locator('strong')), headline);
     const panel = await details('Downloads', 'download');
     assert.doesNotMatch(await panel.innerText(), /Source not connected|Source status unknown/);
     assert.equal(await fact(panel, 'Download').innerText(), rate);
@@ -531,25 +544,28 @@ test('all 16 widget types resize in the preview and after saving and reloading',
   assert.equal(titles.length, 16);
 
   const prior = new Map();
-  const widths = [320, 393, 496, 768, desktop.width];
+  const widths = [320, 393, 495, 850, desktop.width];
   async function measure(root, surface, size) {
-    const boxes = await root.locator('.wd-tile').evaluateAll(tiles => tiles.map(tile => ({
-      type: tile.dataset.widget, size: tile.dataset.size,
-      width: tile.offsetWidth, height: tile.offsetHeight,
-      overflow: tile.scrollWidth > tile.clientWidth + 1,
-    })));
+    const boxes = await root.locator('.wd-tile').evaluateAll(tiles => tiles.map(tile => {
+      const nodes = tile.dataset.widget === 'storage' ? [...tile.querySelectorAll('.wd-drives > button')] : [tile];
+      const [first] = nodes;
+      return {
+        type: tile.dataset.widget, size: tile.dataset.size,
+        width: first.offsetWidth, height: first.offsetHeight,
+        square: nodes.every(node => Math.abs(node.offsetWidth - node.offsetHeight) <= 1),
+        overflow: [tile, ...nodes].some(node => node.scrollWidth > node.clientWidth + 1),
+      };
+    }));
     assert.ok(boxes.length);
     for (const box of boxes) {
       const key = surface + ' ' + box.type;
       assert.equal(box.size, size.toLowerCase(), key);
       assert.equal(box.overflow, false, key + ' ' + size);
       const old = prior.get(key);
-      const compact = typeof surface === 'number' && surface <= 620 && box.type !== 'cluster';
-      if (compact && box.type !== 'storage') assert.ok(Math.abs(box.width - box.height) <= 1, key + ' is square');
+      if (box.type !== 'cluster') assert.ok(box.square, key + ' is square');
       if (old && old.size !== box.size) {
-        if (compact) assert.deepEqual([box.width, box.height], [old.width, old.height], key);
-        else assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);
-        if (surface === 'preview') assert.ok(box.width > old.width, key);
+        assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);
+        if (box.type !== 'cluster' || surface === 'preview') assert.ok(box.width > old.width, key);
       }
       prior.set(key, box);
     }
@@ -561,7 +577,7 @@ test('all 16 widget types resize in the preview and after saving and reloading',
       await studio(name);
       await studio(size);
       await measure(dialog(), 'preview', size);
-      if (name === 'Configure Uptime Kuma') assert.match(await dialog().locator('.ws-preview').innerText(), /99\.00/);
+      if (name === 'Configure Uptime Kuma') assert.equal(await reading(dialog().locator('.ws-preview strong')), '99 %');
       await studio('Apply');
     }
     await studio('Save widgets');
@@ -569,8 +585,7 @@ test('all 16 widget types resize in the preview and after saving and reloading',
     for (const width of widths) {
       await page.setViewportSize({ width, height: desktop.height });
       await reload('fresh');
-      const pages = width <= 620 ? 3 : 5;
-      for (let i = 0; i < pages; i++) {
+      for (let i = 0; i < 3; i++) {
         if (i) await click('Next widgets');
         await measure(page.locator('.widget-deck'), width, size);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
@@ -579,21 +594,66 @@ test('all 16 widget types resize in the preview and after saving and reloading',
     assert.equal(prior.size, 16 * (widths.length + 1));
   }
 
-  // With the other two cards unchanged, the size controls the share of the row.
-  await reload('fresh');
-  let previousWidth = 0;
-  for (const size of ['Small', 'Medium', 'Large']) {
-    await click('Configure Lumo');
+});
+
+test('editing one saved size leaves the surrounding squares the same size', async () => {
+  const saved = await dashboard();
+  const storageCard = saved.cards.find(card => card.type === 'storage');
+  const secondary = { ...storageCard, id: 'extra-storage', name: 'Secondary storage', size: 'medium' };
+  const storage = page.locator('[data-widget="storage"]').filter({ has: button('Select drives for Storage') });
+  const otherStorage = page.locator('[data-widget="storage"]').filter({ has: button('Select drives for Secondary storage') });
+  const squareWidths = (locator) => locator.evaluateAll(tiles => tiles.map(tile => {
+    const { width, height } = tile.getBoundingClientRect();
+    return { width, height };
+  }));
+  const neighbors = page.locator('.wd-cards > .wd-metric:not([data-widget="system"])');
+  const confirmSize = async (size) => {
     await studio(size);
     await studio('Save changes');
     await dialog().waitFor({ state: 'hidden' });
-    const { width } = await widget('system').boundingBox();
-    assert.ok(width > previousWidth);
-    previousWidth = width;
+  };
+  try {
+    await dashboard({ ...saved, cards: [...saved.cards, secondary] });
+    for (const width of [320, 850]) {
+      await page.setViewportSize({ width, height: desktop.height });
+      await reload('fresh');
+      const originalNeighbors = await squareWidths(neighbors);
+      const originalOtherStorage = await squareWidths(otherStorage.locator('.wd-drives > button'));
+      let metricWidth = 0;
+      let driveWidth = 0;
+      for (const size of ['Small', 'Medium', 'Large']) {
+        if (width > 620) await click('Configure Lumo');
+        else {
+          await details('Lumo', 'system');
+          await click('Configure', dialog());
+        }
+        await confirmSize(size);
+        await click('Select drives for Storage', storage);
+        await confirmSize(size);
+        const [metric] = await squareWidths(widget('system'));
+        const drives = await squareWidths(storage.locator('.wd-drives > button'));
+        assert.ok(metric.width > metricWidth && drives[0].width > driveWidth);
+        for (const square of [metric, ...drives]) {
+          assert.ok(Math.abs(square.width - square.height) < 1);
+          assert.ok(Math.abs(square.width - metric.width) < 1, 'equal sizes use equal edges');
+        }
+        const warning = button('View Pool · Low space', storage).locator('em');
+        assert.ok(await warning.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'the unit and warning fit');
+        assert.deepEqual(await squareWidths(neighbors), originalNeighbors);
+        assert.deepEqual(await squareWidths(otherStorage.locator('.wd-drives > button')), originalOtherStorage);
+        metricWidth = metric.width;
+        driveWidth = drives[0].width;
+      }
+      const open = await details('Lumo', 'system');
+      await click('Configure', open);
+      await studio('Small');
+      await studio('Cancel');
+      await dialog().waitFor({ state: 'hidden' });
+      assert.equal((await widget('system').boundingBox()).width, metricWidth);
+    }
+  } finally {
+    await dashboard(saved);
+    await page.setViewportSize(desktop);
+    await reload('fresh');
   }
-  await click('Configure Lumo');
-  await studio('Small');
-  await studio('Cancel');
-  await dialog().waitFor({ state: 'hidden' });
-  assert.equal((await widget('system').boundingBox()).width, previousWidth);
 });

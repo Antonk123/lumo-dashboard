@@ -315,12 +315,7 @@ fn signed_out(model: Model) {
     if let Some(source) = STREAM.take() {
         source.close()
     }
-    model.update(|a| {
-        *a = App {
-            compact_widgets: a.compact_widgets,
-            ..Default::default()
-        };
-    });
+    model.set(App::default());
 }
 fn sample(model: Model, feed: bool) {
     if !model.with_untracked(|a| if feed { a.admin() } else { !a.user.is_null() }) {
@@ -480,7 +475,6 @@ fn perform(model: Model, effect: Command) {
                             data,
                             etag,
                             page: "home".into(),
-                            compact_widgets: model.with_untracked(|a| a.compact_widgets),
                             ..Default::default()
                         };
                         if status != 200 {
@@ -524,18 +518,10 @@ pub fn start() -> Result<(), JsValue> {
             .map_err(|_| "Invalid initial data")?;
     initial.remove();
     leptos::mount::hydrate_body(move || {
-        let query = window().match_media("(max-width: 620px)").ok().flatten();
-        let mut app = App::from_initial(seed);
-        app.compact_widgets = query.as_ref().is_some_and(web_sys::MediaQueryList::matches);
+        let app = App::from_initial(seed);
         let markup = app.render().into_string();
         let model = RwSignal::new_local(app);
         bind(model);
-        if let Some(query) = query {
-            let media = query.clone();
-            listen(&query, "change", move |_| {
-                model.update(|a| a.compact_widgets = media.matches());
-            });
-        }
         ReactiveEffect::new(move |_| {
             model.with(|a| dom::render(&doc(), &a.render().into_string(), s(&a.data["theme"])));
         });

@@ -2,13 +2,11 @@ use crate::*;
 use maud::{Markup, html};
 use std::collections::HashSet;
 
-const DESKTOP_PAGE_CAPACITY: usize = 3;
-const MOBILE_PAGE_CAPACITY: usize = 6;
+const PAGE_CAPACITY: usize = 6;
 
 #[derive(Default)]
 pub struct State {
-    // Keep an item index so a change in page capacity keeps that item visible.
-    anchor: usize,
+    page: usize,
     detail: Option<Detail>,
 }
 
@@ -196,16 +194,8 @@ fn metric_cards(a: &App) -> impl Iterator<Item = &Value> {
         .filter(move |card| visible(a, card) && !pinned(s(&card["type"])))
 }
 
-fn page_capacity(a: &App) -> usize {
-    if a.compact_widgets {
-        MOBILE_PAGE_CAPACITY
-    } else {
-        DESKTOP_PAGE_CAPACITY
-    }
-}
-
-fn page(anchor: usize, capacity: usize, pages: usize) -> usize {
-    (anchor / capacity).min(pages.saturating_sub(1))
+fn current_page(a: &App, pages: usize) -> usize {
+    a.deck.page.min(pages.saturating_sub(1))
 }
 
 fn telemetry(a: &App) -> &Value {
@@ -670,6 +660,14 @@ fn metric<'a>(a: &'a App, card: &Value, feed: &'a Value, kind: &str) -> Metric<'
         }
         "uptime" => {
             let uptime = availability(card, arr(&feed["monitors"]));
+            let value = uptime.percent.map(|percent| {
+                let value = rounded(percent);
+                if value == "100" && uptime.down > 0.0 {
+                    "<100".into()
+                } else {
+                    value
+                }
+            });
             let down = uptime
                 .selected
                 .iter()
@@ -687,7 +685,7 @@ fn metric<'a>(a: &'a App, card: &Value, feed: &'a Value, kind: &str) -> Metric<'
                 "24h"
             };
             Metric {
-                value: uptime.percent.map(fixed_two),
+                value,
                 unit: Some("%"),
                 issue: down > 0,
                 hint: if down > 0 {
@@ -961,7 +959,6 @@ fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     .filter(|part| !part.is_empty())
     .collect::<Vec<_>>()
     .join(" · ");
-    let chart_id = format!("wd-chart-{}-{id}", if preview { "preview" } else { "tile" });
     html! {
         div class="wd-tile wd-metric" data-widget=(kind) data-size=(size) data-issue=[m.issue.then_some("true")] {
             button type="button" class="wd-body" id=[(!preview).then(|| format!("wd-open-{id}"))]
@@ -970,11 +967,6 @@ fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
                 span class="wd-cap" { (icon(symbol)) b { (title) } }
                 (amount(&m))
                 @if m.issue { span class="wd-alert-mark" aria-hidden="true" { "!" } }
-                @if show_note {
-                    small class=[empty.map(|_| "wd-empty-reason")] { (note) }
-                }
-                @if size != "small" { (chart(&m, &chart_id)) }
-                @if size == "large" { span class="wd-extra" { (extra) } }
             }
             (gear(a, card, title))
         }
@@ -1038,44 +1030,23 @@ fn storage_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     html! {
         div class="wd-tile wd-storage" data-widget="storage" data-size=(size) {
             div class="wd-cap" {
-                (icon("HardDrive"))
                 b { (title) }
-                small { "Free space" }
                 button type="button" disabled[a.busy] aria-label=(format!("Select drives for {title}"))
                     data-act="deck-configure" data-id=(id) {
                     span { "Select drives" }
                     (icon("SlidersHorizontal"))
                 }
             }
-            div class="wd-drives" data-deck-live[!preview] {
+            div class="wd-drives" data-deck-square {
                 @for d in &disks {
                     @let label = format!("View {}{}", d.label, if d.low { " · Low space" } else { "" });
                     @let description = if let (Some(free), Some(_)) = (d.free, d.percent) {
                         format!("{} free · {}", capacity(free), d.display)
                     } else { "No data".into() };
                     button type="button" data-disk=[d.name.as_deref()] data-low=[d.low.then_some("true")]
-                        aria-label=(label) aria-description=(description) data-act="deck-drive" data-id=(id) data-extra=(d.id) {
-                        b { (d.label) }
-                        @if d.low { small class="wd-warning" { "Low space" } }
-                        @if let (Some(free), Some(total), Some(_)) = (d.free, d.total, d.percent) {
-                            span {
-                                (capacity(free)) " "
-                                @if size != "small" {
-                                    small {
-                                        @if disks.len() == 1 { "free of " (capacity(total)) " " }
-                                        "· " (d.display)
-                                    }
-                                }
-                            }
-                            @if size == "large" {
-                                small {
-                                    @if disks.len() == 1 { "Warning below " (threshold(card)) "%" }
-                                    @else { "of " (capacity(total)) }
-                                }
-                            }
-                        } @else { small { "No data" } }
-                        (bar(d.percent))
-                        @if !preview { (compact_drive(d)) }
+                        aria-label=(label) aria-description=(description) aria-haspopup="dialog"
+                        data-act="deck-drive" data-id=(id) data-extra=(d.id) {
+                        (drive_summary(d))
                     }
                 }
             }
@@ -1087,7 +1058,7 @@ fn storage_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     }
 }
 
-fn compact_drive(drive: &Drive) -> Markup {
+fn drive_summary(drive: &Drive) -> Markup {
     let (value, status) = if let (Some(free), Some(_)) = (drive.free, drive.percent) {
         let space = capacity(free);
         let (value, unit) = space.rsplit_once(' ').unwrap_or((space.as_str(), ""));
@@ -1097,7 +1068,7 @@ fn compact_drive(drive: &Drive) -> Markup {
         ("—".into(), "No data".into())
     };
     html! {
-        span class="wd-body wd-drive-compact" {
+        span class="wd-body wd-drive-summary" {
             span class="wd-cap" { (icon("HardDrive")) b { (&drive.label) } }
             strong {
                 span class="wd-value" { (value) }
@@ -1349,13 +1320,8 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
         .into_iter()
         .filter(|card| visible(a, card))
         .partition(|card| pinned(s(&card["type"])));
-    let capacity = page_capacity(a);
-    let pages = stats.len().div_ceil(capacity);
-    let current = if preview {
-        0
-    } else {
-        page(a.deck.anchor, capacity, pages)
-    };
+    let pages = stats.len().div_ceil(PAGE_CAPACITY);
+    let current = if preview { 0 } else { current_page(a, pages) };
     let feed = telemetry(a);
     let detail = match &a.deck.detail {
         Some(Detail::Metric(id)) if !preview => stats
@@ -1367,7 +1333,7 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
     html! {
         div class="widget-deck" {
             @if !preview {
-                div class="wd-pager" data-mobile-pager[stats.len() > MOBILE_PAGE_CAPACITY] hidden[pages <= 1] {
+                div class="wd-pager" hidden[pages <= 1] {
                     @if pages > 1 {
                         span aria-live="polite" aria-atomic="true" { (current + 1) " / " (pages) }
                         button type="button" aria-label="Previous widgets" data-act="deck-prev" { (icon("ChevronLeft")) }
@@ -1376,15 +1342,14 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
                 }
             }
             @if pages > 0 {
-                div class="wd-cards" data-deck-live[!preview] data-deck-swipe[!preview && pages > 1]
-                    data-mobile-row[!preview && !a.compact_widgets && stats.len() > DESKTOP_PAGE_CAPACITY] {
-                    @for card in stats.into_iter().skip(current * capacity).take(capacity) {
+                div class="wd-cards" data-deck-square data-deck-live[!preview] data-deck-swipe[!preview && pages > 1] {
+                    @for card in stats.into_iter().skip(current * PAGE_CAPACITY).take(PAGE_CAPACITY) {
                         (metric_tile(a, card, feed, preview))
                     }
                 }
             }
             @if !pinned.is_empty() {
-                div class="wd-pinned" data-deck-live[!preview] {
+                div class="wd-pinned" data-deck-square data-deck-live[!preview] {
                     @for card in pinned {
                         @if card["type"] == "storage" { (storage_tile(a, card, feed, preview)) }
                         @else { (cluster_tile(a, card, feed, preview)) }
@@ -1410,12 +1375,11 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             if a.deck.detail.is_some() || !a.panel.is_empty() {
                 return Effect::None;
             }
-            let capacity = page_capacity(a);
-            let pages = metric_cards(a).count().div_ceil(capacity);
+            let pages = metric_cards(a).count().div_ceil(PAGE_CAPACITY);
             if pages > 1 {
-                let current = page(a.deck.anchor, capacity, pages);
+                let current = current_page(a, pages);
                 let step = if e.name == "deck-next" { 1 } else { pages - 1 };
-                a.deck.anchor = ((current + step) % pages) * capacity;
+                a.deck.page = (current + step) % pages;
             }
         }
         "deck-close" => a.deck.detail = None,
@@ -1424,9 +1388,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             a.show("Widgets", &e.id);
         }
         "deck-metric" => {
-            let index = metric_cards(a).position(|card| card["id"] == e.id.as_str());
-            if let Some(index) = index {
-                a.deck.anchor = index;
+            if metric_cards(a).any(|card| card["id"] == e.id.as_str()) {
                 a.deck.detail = Some(Detail::Metric(e.id.clone()));
             }
         }
@@ -1514,6 +1476,18 @@ mod tests {
         assert_eq!(partial.bars, "????--------------------");
         assert_eq!(partial.missing, 1);
         assert_eq!(availability(&Value::Null, &[]).percent, None);
+    }
+
+    #[test]
+    fn uptime_headlines_trim_zeroes_without_rounding_failures_to_full_availability() {
+        let a = App::default();
+        let card = json!({"type":"uptime"});
+        for (up, down, expected) in [(100, 0, "100"), (99, 1, "99"), (1999, 1, "99.95"), (99999, 1, "<100")] {
+            let feed = json!({"monitors":[{"id":"fixture","day":{"up":up,"down":down}}]});
+            let value = metric(&a, &card, &feed, "uptime");
+            assert_eq!(value.value.as_deref(), Some(expected));
+            assert_eq!(value.unit, Some("%"));
+        }
     }
 
     #[test]
@@ -1623,6 +1597,9 @@ mod tests {
                 {"id":"a","type":"system","size":"small"},
                 {"id":"b","type":"apps","size":"medium"},
                 {"id":"c","type":"clock","size":"large"},
+                {"id":"f","type":"plex","size":"medium"},
+                {"id":"g","type":"weather","size":"medium"},
+                {"id":"h","type":"wan","size":"medium"},
                 {"id":"d","type":"ha","size":"large"},
                 {"id":"e","type":"storage","size":"medium"}
             ]}),
@@ -1650,10 +1627,9 @@ mod tests {
     }
 
     #[test]
-    fn compact_deck_pages_by_six_and_keeps_the_open_metric_across_widths() {
+    fn deck_pages_by_six_and_keeps_the_open_metric_in_place() {
         let mut a = App {
             user: json!({"role":"admin"}),
-            compact_widgets: true,
             data: json!({"cards":[
                 {"id":"a","type":"system","size":"small"},
                 {"id":"b","type":"apps","size":"medium"},
@@ -1684,14 +1660,11 @@ mod tests {
 
         handle(&mut a, &event("deck-next", ""));
         handle(&mut a, &event("deck-metric", "e"));
-        a.compact_widgets = false;
-        let desktop = render(&a).into_string();
-        assert_eq!(count(&desktop), 3);
-        assert!(desktop.contains("2 / 3") && desktop.contains("wd-open-e"));
-        assert!(desktop.contains("aria-labelledby=\"wd-heading-e\""));
-        a.compact_widgets = true;
-        let compact = render(&a).into_string();
-        assert!(compact.contains("1 / 2") && compact.contains("aria-labelledby=\"wd-heading-e\""));
+        handle(&mut a, &event("deck-next", ""));
+        let open = render(&a).into_string();
+        assert_eq!(count(&open), 6);
+        assert!(open.contains("1 / 2") && open.contains("wd-open-e"));
+        assert!(open.contains("aria-labelledby=\"wd-heading-e\""));
         handle(&mut a, &event("deck-close", ""));
         assert!(!render(&a).into_string().contains("data-deck-modal"));
     }
