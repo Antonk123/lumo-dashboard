@@ -851,7 +851,7 @@
 }
 @media (width > 620px) {
   .wd-cards[data-deck-square][data-deck-live] .wd-body {
-    --tile-icon-row: 44px;
+    --tile-icon-row: 36px;
   }
   .wd-cards[data-deck-square] .wd-gear {
     top: 0;

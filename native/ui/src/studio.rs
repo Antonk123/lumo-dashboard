@@ -846,7 +846,7 @@ pub fn render(a: &App) -> Markup {
                         @if state.browse {
                             (library(state, full))
                         } @else {
-                            p { "Three cards per page. Pinned cards stay visible." }
+                            p { "Up to six cards per page. Pinned cards stay visible." }
                             (my_widgets(state))
                             button type="button" class="ws-add" data-act="studio-browse" {
                                 (icon("Plus")) " Add widget"
