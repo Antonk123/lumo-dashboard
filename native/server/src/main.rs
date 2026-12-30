@@ -6,6 +6,7 @@ mod collector;
 mod dashboard;
 mod discovery;
 mod hermes;
+mod hex;
 mod server;
 mod updates;
 

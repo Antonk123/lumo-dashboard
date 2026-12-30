@@ -82,7 +82,7 @@ fn parse(bytes: &[u8], message: &'static str) -> Result<Value> {
 }
 
 fn checksum(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    crate::hex::lower(Sha256::digest(bytes))
 }
 
 fn remove_file(path: &Path) -> io::Result<()> {
