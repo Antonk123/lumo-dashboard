@@ -38,7 +38,9 @@ async fn save(
     doc: Value,
     tag: Option<&str>,
 ) -> ApiResult<(Value, String)> {
-    db.save(id, admin, version, doc, tag).await.map(decode)
+    db.save_with(version, doc, tag, async |_| Ok((id, admin)))
+        .await
+        .map(decode)
 }
 
 async fn put_v3(db: &Dashboards, body: Value) -> (Value, String) {

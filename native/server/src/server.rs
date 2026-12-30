@@ -227,50 +227,63 @@ async fn execute(
         Route::Metrics => Ok(json_ok(metrics(&app))),
         Route::Dashboard | Route::SaveDashboard => {
             let (bytes, etag) = if route == Route::Dashboard {
-                app.boards.read(user.id, user.admin(), layout).await
+                let result = app.boards.read(user.id, user.admin(), layout).await;
+                app.auth.recheck(token, &user).await?;
+                result
             } else {
-                app.boards
-                    .save(user.id, user.admin(), layout, body, tag.as_deref())
-                    .await
+                app.boards.save(token, layout, body, tag.as_deref()).await
             }
             .map_err(from_module)?;
             Ok(([(CONTENT_TYPE, JSON), (ETAG, &etag)], bytes).into_response())
         }
         Route::Discovery => {
             user.require_admin()?;
-            Ok(json_ok(app.updates.feed().await))
+            let feed = app.updates.feed().await;
+            app.auth.recheck(token, &user).await?;
+            Ok(json_ok(feed))
         }
         Route::Attention | Route::SaveAttention | Route::Hermes => {
             user.require_admin()?;
-            // Hold the lock in the worker, even if the HTTP request is cancelled.
-            let lock = app.attention_lock.clone().lock_owned().await;
-            let (bytes, _) = app
-                .boards
-                .read(user.id, true, "3")
-                .await
-                .map_err(from_module)?;
             let action = match route {
                 Route::Attention => "get",
                 Route::SaveAttention => "put",
                 _ => "hermes",
             };
-            tokio::task::spawn_blocking(move || {
-                let _guard = lock;
-                let doc: Value = serde_json::from_slice(&bytes).map_err(|_| INTERNAL)?;
-                let (status, result, etag) = attention::handle(
-                    &app.dir,
-                    action,
-                    &body,
-                    tag.as_deref(),
-                    &doc["cards"],
-                    &app.attention_secret,
-                )
-                .map_err(from_module)?;
-                tagged(
-                    StatusCode::from_u16(status).map_err(|_| INTERNAL)?,
-                    result,
-                    etag,
-                )
+            let token = token.map(str::to_owned);
+            tokio::spawn(async move {
+                let _guard = app.attention_lock.clone().lock_owned().await;
+                // Revocation and the spool/Watchlist operation have a single order.
+                // Keep both locks in the worker until the file operation finishes,
+                // even if the HTTP request is cancelled.
+                let mut tx = app.auth.pool.begin_with("BEGIN IMMEDIATE").await?;
+                let user = Auth::require_current(&mut tx, token.as_deref()).await?;
+                user.require_admin()?;
+                let (bytes, _) = app
+                    .boards
+                    .read(user.id, true, "3")
+                    .await
+                    .map_err(from_module)?;
+                let reply = tokio::task::spawn_blocking(move || {
+                    let doc: Value = serde_json::from_slice(&bytes).map_err(|_| INTERNAL)?;
+                    let (status, result, etag) = attention::handle(
+                        &app.dir,
+                        action,
+                        &body,
+                        tag.as_deref(),
+                        &doc["cards"],
+                        &app.attention_secret,
+                    )
+                    .map_err(from_module)?;
+                    tagged(
+                        StatusCode::from_u16(status).map_err(|_| INTERNAL)?,
+                        result,
+                        etag,
+                    )
+                })
+                .await
+                .map_err(|_| INTERNAL)??;
+                tx.commit().await?;
+                Ok(reply)
             })
             .await
             .map_err(|_| INTERNAL)?
@@ -303,6 +316,7 @@ async fn index(app: &App, headers: &HeaderMap) -> Result<Response, Failure> {
         if user.admin() {
             initial.feed = app.updates.feed().await
         }
+        app.auth.recheck(token.as_deref(), &user).await?;
     }
     let seed = html_escape(&serde_json::to_string(&initial).map_err(|_| INTERNAL)?);
     let theme = match initial.dashboard["theme"].as_str() {
@@ -341,16 +355,15 @@ async fn events(app: Arc<App>, headers: &HeaderMap) -> Result<Response, Failure>
     let stream = async_stream::stream! {
         yield Ok::<_,std::convert::Infallible>(Event::default().comment("connected"));
         loop{
-            tokio::select!{
+            let refresh = tokio::select!{
                 _=shutdown.changed()=>break,
-                changed=updates.changed()=>if changed.is_err(){break},
-                _=tokio::time::sleep(Duration::from_secs(60))=>{
-                    if app.auth.require_user(token.as_deref()).await.is_err(){break}
-                    continue
-                }
-            }
+                changed=updates.changed()=>if changed.is_err(){break}else{true},
+                _=tokio::time::sleep(Duration::from_secs(60))=>false,
+            };
             if !app.auth.require_user(token.as_deref()).await.is_ok_and(|user|user.admin()){break}
-            yield Ok::<_,std::convert::Infallible>(Event::default().data("refresh"));
+            if refresh {
+                yield Ok::<_,std::convert::Infallible>(Event::default().data("refresh"));
+            }
         }
     };
     Ok(Sse::new(stream)

@@ -46,13 +46,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         },
         "collect"=>return Ok(collector::cli(&args[1..]).await?),
         "hermes"=>return Ok(hermes::cli(&args[1..])?),
+        "admin"=>return auth::admin_cli(&dir,&args[1..]).await,
         "doctor"=>{
             server::doctor(&dir)?;
             println!("Lumo {VERSION}: storage and embedded client checks passed");
             return Ok(())
         },
         "serve" if args.len()<=1=>{},
-        _=>return Err("Usage: lumo serve | doctor | backup [create|verify|restore] | restore FILE | collect CONFIG DIR | hermes ...".into()),
+        _=>return Err("Usage: lumo serve | doctor | admin grant USER | admin revoke USER | backup [create|verify|restore] | restore FILE | collect CONFIG DIR | hermes ...".into()),
     }
     let host = env_or("HOST", "127.0.0.1");
     let host = host

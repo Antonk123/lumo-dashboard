@@ -1,9 +1,11 @@
+use crate::{auth::Auth, server::Failure};
 use axum::body::Bytes;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteTransactionManager;
 use sqlx::{Connection, Executor, Sqlite, SqliteConnection, SqlitePool, TransactionManager};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::ops::AsyncFnOnce;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use url::Url;
@@ -570,24 +572,43 @@ impl Dashboards {
 
     pub async fn save(
         &self,
-        id: i64,
-        admin: bool,
+        token: Option<&str>,
         layout: &str,
         body: Value,
         tag: Option<&str>,
+    ) -> ApiResult<Response> {
+        self.save_with(layout, body, tag, async |db| {
+            let user = Auth::require_current(db, token)
+                .await
+                .map_err(|Failure(status, detail)| (status.as_u16(), detail))?;
+            Ok((user.id, user.admin()))
+        })
+        .await
+    }
+
+    async fn save_with(
+        &self,
+        layout: &str,
+        body: Value,
+        tag: Option<&str>,
+        authenticate: impl AsyncFnOnce(&mut SqliteConnection) -> ApiResult<(i64, bool)>,
     ) -> ApiResult<(Bytes, String)> {
         let update = Update::parse(body, layout == "3")?;
         let privileged = update.privileged()?;
-        if !admin && privileged {
-            return Err(ADMIN_REQUIRED);
-        }
 
         let mut db = self.pool.acquire().await.map_err(|_| INTERNAL)?;
         let mut tx = db
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| INTERNAL)?;
-        let result = save_in_transaction(&mut tx, id, admin, update, privileged, tag).await;
+        let result = async {
+            let (id, admin) = authenticate(&mut tx).await?;
+            if !admin && privileged {
+                return Err(ADMIN_REQUIRED);
+            }
+            save_in_transaction(&mut tx, id, admin, update, privileged, tag).await
+        }
+        .await;
         let response = match result {
             Ok(response) => response,
             Err(error) => {

@@ -19,7 +19,7 @@ Run it before every upgrade, and from cron or a systemd timer on the Docker host
 
 | Included | Left out |
 | --- | --- |
-| `lumo.sqlite`: accounts and dashboards | Active sign-ins; everyone signs in again after a restore |
+| `lumo.sqlite`: accounts, administrator roles and dashboards | Active sign-ins; everyone signs in again after a restore |
 | `settings.json`: display name | `setup-code`, which only exists before enrollment |
 | `attention-watchlist.json` | `discovery.json`; the collector writes a new snapshot |
 | `hermes-aliases.json` | `attention-hermes/`; a handoff job must never run twice |
@@ -29,6 +29,8 @@ The collector, the Hermes worker, the reverse proxy and the Compose settings liv
 ## Restore
 
 Restore into the version that made the backup or a newer one. A restore replaces all accounts and dashboards; changes made after the backup leave the running installation.
+
+A backup with multiple administrators requires a Rust image with multi-admin support. Restoring it reinstates the roles from the backup. Review any grants or revocations made since then.
 
 ```sh
 docker compose exec -T lumo /lumo backup restore < lumo-20260101-120000.json.gz

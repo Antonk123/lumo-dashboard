@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::{
-    Row, Sqlite, SqliteConnection, SqlitePool,
+    Connection, Row, Sqlite, SqliteConnection, SqlitePool,
     pool::PoolConnection,
     sqlite::{SqliteConnectOptions, SqliteRow},
 };
@@ -220,6 +220,70 @@ async fn issue_session(db: &mut SqliteConnection, user: &User) -> Result<String,
     Ok(token)
 }
 
+fn database_options(dir: &Path) -> SqliteConnectOptions {
+    SqliteConnectOptions::new()
+        .filename(dir.join("lumo.sqlite"))
+        .create_if_missing(false)
+        .busy_timeout(Duration::from_secs(5))
+        .foreign_keys(true)
+}
+
+pub async fn admin_cli(dir: &Path, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let [command, username] = args else {
+        return Err("Usage: lumo admin grant USER | lumo admin revoke USER".into());
+    };
+    let role = match command.as_str() {
+        "grant" => "admin",
+        "revoke" => "user",
+        _ => return Err("Usage: lumo admin grant USER | lumo admin revoke USER".into()),
+    };
+    if change_role(dir, username, role).await? {
+        println!("Role updated. The account must sign in again.");
+    } else {
+        println!("The account already has the requested role.");
+    }
+    Ok(())
+}
+
+async fn change_role(
+    dir: &Path,
+    username: &str,
+    role: &str,
+) -> Result<bool, Box<dyn std::error::Error>> {
+    // Use the active database only. Do not initialize a new installation or apply a restore.
+    let mut db = SqliteConnection::connect_with(&database_options(dir)).await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    let (id, current): (i64, String) =
+        sqlx::query_as("SELECT id, role FROM users WHERE username = ?")
+            .bind(username)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or("Unknown account")?;
+    if current == role {
+        tx.commit().await?;
+        return Ok(false);
+    }
+    if role == "user" {
+        let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin'")
+            .fetch_one(&mut *tx)
+            .await?;
+        if admins <= 1 {
+            return Err("Cannot revoke the last administrator".into());
+        }
+    }
+    sqlx::query("UPDATE users SET role = ? WHERE id = ?")
+        .bind(role)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
 impl Auth {
     pub async fn open(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let path = dir.join("lumo.sqlite");
@@ -230,11 +294,7 @@ impl Auth {
             .open(&path)?
             .set_permissions(fs::Permissions::from_mode(0o600))?;
 
-        let options = SqliteConnectOptions::new()
-            .filename(path)
-            .busy_timeout(Duration::from_secs(5))
-            .foreign_keys(true);
-        let pool = SqlitePool::connect_with(options).await?;
+        let pool = SqlitePool::connect_with(database_options(dir)).await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::raw_sql(
             "CREATE TABLE IF NOT EXISTS users (
@@ -249,7 +309,7 @@ impl Auth {
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 expires_at INTEGER NOT NULL
             ) STRICT;
-            CREATE UNIQUE INDEX IF NOT EXISTS single_admin ON users(role) WHERE role = 'admin';",
+            DROP INDEX IF EXISTS single_admin;",
         )
         .execute(&mut *tx)
         .await?;
@@ -285,7 +345,22 @@ impl Auth {
 
     pub async fn require_user(&self, token: Option<&str>) -> Result<User, Failure> {
         let mut db = self.db().await?;
-        Self::current(&mut db, token).await?.ok_or(SIGN_IN_REQUIRED)
+        Self::require_current(&mut db, token).await
+    }
+
+    pub async fn require_current(
+        db: &mut SqliteConnection,
+        token: Option<&str>,
+    ) -> Result<User, Failure> {
+        Self::current(db, token).await?.ok_or(SIGN_IN_REQUIRED)
+    }
+
+    pub async fn recheck(&self, token: Option<&str>, previous: &User) -> Result<(), Failure> {
+        let current = self.require_user(token).await?;
+        if current.id != previous.id || current.role != previous.role {
+            return Err(SIGN_IN_REQUIRED);
+        }
+        Ok(())
     }
 
     pub async fn read_session(&self, token: Option<&str>) -> Result<Value, Failure> {
@@ -352,17 +427,10 @@ impl Auth {
 
     pub async fn login(&self, body: &Value) -> Result<(User, String), Failure> {
         let (username, password) = credentials(body)?;
-        let existing = sqlx::query(
-            "SELECT id, username, role, salt, password_hash FROM users WHERE username = ?",
+        let existing: Option<(i64, Vec<u8>, Vec<u8>)> = sqlx::query_as(
+            "SELECT id, salt, password_hash FROM users WHERE username = ?",
         )
         .bind(username)
-        .try_map(|row: SqliteRow| {
-            Ok((
-                user(&row)?,
-                row.try_get::<Vec<u8>, _>(3)?,
-                row.try_get::<Vec<u8>, _>(4)?,
-            ))
-        })
         .fetch_optional(&self.pool)
         .await?;
         let fallback_salt = random::<16>();
@@ -371,12 +439,24 @@ impl Auth {
             .map_or(fallback_salt.as_slice(), |(_, salt, _)| salt.as_slice());
         // Unknown usernames still require exactly one password derivation.
         let hash = password_hash(password, salt).await?;
-        let Some((user, _, _)) = existing.filter(|(_, _, saved)| bool::from(saved.ct_eq(&hash)))
+        let Some((id, salt, saved)) = existing.filter(|(_, _, saved)| bool::from(saved.ct_eq(&hash)))
         else {
             return Err(Failure(StatusCode::UNAUTHORIZED, INVALID_CREDENTIALS.1));
         };
 
+        // A role change can commit while scrypt runs. Read the current user in the
+        // transaction that issues the cookie, and verify these are still its credentials.
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let user = sqlx::query(
+            "SELECT id, username, role FROM users WHERE id = ? AND salt = ? AND password_hash = ?",
+        )
+        .bind(id)
+        .bind(salt)
+        .bind(saved)
+        .try_map(|row| user(&row))
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(Failure(StatusCode::UNAUTHORIZED, INVALID_CREDENTIALS.1))?;
         let token = issue_session(&mut tx, &user).await?;
         tx.commit().await?;
         Ok((user, token))
@@ -388,10 +468,7 @@ impl Auth {
         let salt = random::<16>();
         let hash = password_hash(password, &salt).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        Self::current(&mut tx, token)
-            .await?
-            .ok_or(SIGN_IN_REQUIRED)?
-            .require_admin()?;
+        Self::require_current(&mut tx, token).await?.require_admin()?;
         let user = insert_user(&mut tx, username, "user", &salt, &hash)
             .await?
             .ok_or(Failure(StatusCode::CONFLICT, "Username already in use."))?;
@@ -531,5 +608,87 @@ mod tests {
             .unwrap();
         assert_eq!(session_count, 1);
         auth.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn operator_roles_migrate_atomically_and_keep_an_admin() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            change_role(dir.path(), "sample-member", "admin")
+                .await
+                .is_err()
+        );
+        assert!(!dir.path().join("lumo.sqlite").exists());
+        assert!(!dir.path().join("setup-code").exists());
+
+        let auth = Auth::open(dir.path()).await.unwrap();
+        let mut tx = auth.pool.begin().await.unwrap();
+        let owner = insert_user(&mut tx, "sample-owner", "admin", b"salt", b"hash")
+            .await
+            .unwrap()
+            .unwrap();
+        let member = insert_user(&mut tx, "SampleMember", "user", b"salt", b"hash")
+            .await
+            .unwrap()
+            .unwrap();
+        let owner_token = authenticated(issue_session(&mut tx, &owner).await);
+        let member_token = authenticated(issue_session(&mut tx, &member).await);
+        sqlx::query("CREATE UNIQUE INDEX single_admin ON users(role) WHERE role = 'admin'")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        auth.pool.close().await;
+
+        let auth = Auth::open(dir.path()).await.unwrap();
+        assert!(
+            change_role(dir.path(), "missing-user", "admin")
+                .await
+                .is_err()
+        );
+        let last = change_role(dir.path(), "sample-owner", "user")
+            .await
+            .unwrap_err();
+        assert_eq!(last.to_string(), "Cannot revoke the last administrator");
+
+        sqlx::query(
+            "CREATE TRIGGER reject_session_delete BEFORE DELETE ON sessions
+             BEGIN SELECT RAISE(ABORT, 'fixture'); END",
+        )
+        .execute(&auth.pool)
+        .await
+        .unwrap();
+        assert!(
+            change_role(dir.path(), "samplemember", "admin")
+                .await
+                .is_err()
+        );
+        assert!(!authenticated(auth.require_user(Some(&member_token)).await).admin());
+        sqlx::query("DROP TRIGGER reject_session_delete")
+            .execute(&auth.pool)
+            .await
+            .unwrap();
+
+        assert!(
+            change_role(dir.path(), "samplemember", "admin")
+                .await
+                .unwrap()
+        );
+        assert!(auth.require_user(Some(&member_token)).await.is_err());
+        assert!(authenticated(auth.require_user(Some(&owner_token)).await).admin());
+
+        let (first, second) = tokio::join!(
+            change_role(dir.path(), "sample-owner", "user"),
+            change_role(dir.path(), "samplemember", "user"),
+        );
+        assert!(matches!(
+            (first, second),
+            (Ok(true), Err(_)) | (Err(_), Ok(true))
+        ));
+        let admins: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role = 'admin'")
+            .fetch_one(&auth.pool)
+            .await
+            .unwrap();
+        assert_eq!(admins, 1);
     }
 }

@@ -129,3 +129,72 @@ test('operator publication invalidates an admin stream without sending feed cont
     assert.equal((await app.api('/api/discovery', cookie)).data.apps[0].name, 'Photos');
   } finally { await reader.cancel(); }
 });
+
+test('operator roles revoke live sessions and privileged cache access, and survive backup restore', async t => {
+  const dir = await temp(t);
+  const app = await instance(t, dir);
+  const code = (await readFile(join(dir, 'setup-code'), 'utf8')).trim();
+  const { cookie: ownerCookie } = await app.api('/api/setup', null, { method: 'POST', body: { ...owner, code } });
+  await app.api('/api/users', ownerCookie, { method: 'POST', body: member, status: 201 });
+  const login = (server, body) => server.api('/api/login', null, { method: 'POST', body });
+  const original = await login(app, member);
+  assert.equal(original.data.user.role, 'user');
+
+  cli(dir, ['admin', 'grant', member.username]);
+  await app.api(base, original.cookie, { status: 401 });
+  const promoted = await login(app, member);
+  assert.equal(promoted.data.user.role, 'admin');
+  cli(dir, ['admin', 'grant', member.username]);
+  assert.equal((await app.api('/api/session', promoted.cookie)).data.user.role, 'admin');
+  const dashboard = await app.api(base, promoted.cookie);
+  dashboard.data.cards.push({ id: 'admin-only-fixture', type: 'plex', metric: 'plays', size: 'small' });
+  const saved = await app.api(base, promoted.cookie, { method: 'PUT', body: dashboard.data, tag: dashboard.tag });
+  const warmed = await app.api(base, promoted.cookie);
+  assert.equal(warmed.tag, saved.tag);
+  assert.ok(warmed.data.cards.some(card => card.id === 'admin-only-fixture'));
+  const backup = cli(dir, ['backup', 'create']);
+
+  const signal = AbortSignal.timeout(12000);
+  const stream = await fetch(app.url + '/api/events', { headers: { cookie: promoted.cookie }, signal });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  try {
+    const first = await reader.read();
+    assert.match(new TextDecoder().decode(first.value), /connected/);
+    cli(dir, ['admin', 'revoke', member.username]);
+    await writeFile(join(dir, 'links.json'), JSON.stringify({ links: [{ name: 'Photos', url: 'https://photos.example.test/' }] }));
+    cli(dir, ['collect', join(dir, 'links.json'), dir]);
+    assert.equal((await reader.read()).done, true, 'a stale stream closes before sending a refresh');
+  } finally {
+    await reader.cancel();
+  }
+  assert.equal((await app.api('/api/session', promoted.cookie)).data.user, null);
+  await app.api(base, promoted.cookie, { status: 401 });
+  await app.api(base, promoted.cookie, { method: 'PUT', body: warmed.data, tag: warmed.tag, status: 401 });
+  await app.api('/api/discovery', promoted.cookie, { status: 401 });
+  await app.api('/api/attention', promoted.cookie, { status: 401 });
+
+  const demoted = await login(app, member);
+  assert.equal(demoted.data.user.role, 'user');
+  const filtered = await app.api(base, demoted.cookie);
+  assert.ok(!filtered.data.cards.some(card => card.id === 'admin-only-fixture'));
+  assert.notEqual(filtered.tag, warmed.tag);
+  await app.api(base, demoted.cookie, { method: 'PUT', body: warmed.data, tag: filtered.tag, status: 403 });
+  await app.api('/api/discovery', demoted.cookie, { status: 403 });
+  await app.api('/api/attention', demoted.cookie, { status: 403 });
+  const page = await fetch(app.url, { headers: { cookie: demoted.cookie } });
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  assert.doesNotMatch(await page.text(), /admin-only-fixture/);
+  assert.equal((await app.api('/api/session', ownerCookie)).data.user.role, 'admin');
+  await app.close();
+
+  const destination = await temp(t);
+  cli(destination, ['backup', 'verify'], backup);
+  cli(destination, ['backup', 'restore'], backup);
+  const restored = await instance(t, destination);
+  for (const [body, oldCookie] of [[owner, ownerCookie], [member, promoted.cookie]]) {
+    await restored.api(base, oldCookie, { status: 401 });
+    assert.equal((await login(restored, body)).data.user.role, 'admin');
+  }
+  await restored.close();
+});

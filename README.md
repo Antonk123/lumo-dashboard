@@ -4,7 +4,7 @@ Lumo is a self-hosted dashboard built in [Rust and WebAssembly](native/README.md
 
 Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Organize saved shortcuts with **New group**. Favorites and search still reach grouped apps directly. In **Widgets**, add cards from the library, configure each instance, then save. Storage reports free space on the data filesystem and on volumes explicitly published by an operator. See [Widgets and telemetry](docs/WIDGETS.md). The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
 
-Use **Settings** for the editable parts of your workspace: apps and groups, favorites, Widget Studio, theme, sources and account. The owner can also edit Watchlist there. Shortcut edits affect only Lumo; source status is read-only and provider access is managed outside the web container. Existing shortcuts to the individual editors still work from Home.
+Use **Settings** for the editable parts of your workspace: apps and groups, favorites, Widget Studio, theme, sources and account. Administrators can also edit Watchlist there. Shortcut edits affect only Lumo; source status is read-only and provider access is managed outside the web container. Existing shortcuts to the individual editors still work from Home.
 
 ## Run this checkout
 
@@ -21,6 +21,8 @@ Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose 
 ## First launch
 
 Use the single-use code in `data/setup-code` from the server console to create the administrator. For Compose, read it privately on the Docker host using the command for your installation. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. There is no password recovery UI yet.
+
+The host operator can [grant or revoke administrator access](native/README.md#manage-administrators) for existing accounts.
 
 For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in works only when the browser itself uses `localhost` or `127.0.0.1`, for example on the Docker host or through an SSH tunnel. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Instance sign-in throttling is shared behind a proxy. Dashboard edits from current clients use If-Match: reload after a conflict. Avoid editing from old tabs; legacy saves still replace the complete document.
 

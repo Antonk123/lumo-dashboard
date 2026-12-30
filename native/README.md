@@ -20,11 +20,24 @@ The default is `lumo serve`. The usual `DATA_DIR`, `HOST`, `PORT`, `LUMO_LABEL` 
 
 Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web container with the [provider configuration](../docs/DISCOVERY.md) and a writable snapshot directory. Run `lumo hermes` separately to see the required spool, journal and worker arguments. Follow [the handoff protocol](../docs/HERMES-HANDOFF.md). The worker is optional. Update the optional Python [delivery updater](../docs/DELIVERY.md) before switching from the Node image.
 
+## Manage administrators
+
+On the Docker host, use the running Rust image after it has opened the database. Replace `USER` with an existing username.
+
+```sh
+docker compose exec -T lumo /lumo admin grant USER
+docker compose exec -T lumo /lumo admin revoke USER
+```
+
+For a standalone build, run `lumo admin grant USER` or `lumo admin revoke USER` as the server user with the same `DATA_DIR`. Granting access leaves other accounts alone. A changed role ends all sessions for that account. The last administrator cannot be revoked. Take a verified [backup](../docs/BACKUP.md) before changing roles. For volumes with multiple administrators, choose a [compatible Rust image](../docs/DELIVERY.md) for rollback.
+
 ## Build and test
 
 On Unix, use Rust with the `wasm32-unknown-unknown` target. The installer reads the wasm-bindgen CLI version from `native/Cargo.lock`. Docker builds the browser bundle once on the build platform and embeds it in the server built for each target platform. Use Node for the test drivers and Chromium for the browser checks. The Docker suite supplies both.
 
 The release build precompresses the WASM module with Brotli quality 11 on the build host. The WASM client uses the browser's URL parser for link validation, normalization and hostname lookup, and Unicode regular expressions for Ask Hermes. Server rendering and API validation use the Rust implementations.
+
+With 64 apps on Linux/arm64 and Edge, `native/client.mjs` measured 293,776 encoded bytes of WASM, JS and CSS for `7911d5d` and 591,516 for `61dc46a`. Both releases had a 110 ms median over five empty-cache loads after warm-up.
 
 ```sh
 rustup target add wasm32-unknown-unknown
