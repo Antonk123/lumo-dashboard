@@ -2,7 +2,7 @@ use crate::*;
 use maud::{Markup, html};
 use std::collections::HashSet;
 
-const PAGE_CAPACITY: usize = 6;
+pub(super) const PAGE_CAPACITY: usize = 6;
 
 #[derive(Default)]
 pub struct State {
@@ -929,44 +929,30 @@ fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
         return html! {};
     };
     let id = s(&card["id"]);
-    let size = s(&card["size"]);
     let title = text_or(&card["name"], name);
     let m = metric(a, card, feed, kind);
-    let empty = empty_reason(&m);
     let note = metric_note(&m);
-    let updated = metric_updated(feed, kind);
-    let extra = m
-        .extra
-        .as_deref()
-        .filter(|extra| !extra.is_empty())
-        .or(updated.as_deref())
-        .unwrap_or("");
-    let show_note = size != "small" || m.issue || empty.is_some();
     let caption = m.value.as_ref().map_or_else(
         || "No data".into(),
         |v| m.unit.map_or_else(|| v.clone(), |u| format!("{v} {u}")),
     );
-    let description = [
-        caption.as_str(),
-        if show_note && note != "No data" {
-            note
-        } else {
-            ""
-        },
-        if size == "large" { extra } else { "" },
-    ]
-    .into_iter()
-    .filter(|part| !part.is_empty())
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let description = if note == "No data" || note.is_empty() {
+        caption
+    } else {
+        format!("{caption} · {note}")
+    };
+    let chart_id = format!("wd-chart-{}-{id}", if preview { "preview" } else { "tile" });
+    let graph = chart(&m, &chart_id);
     html! {
-        div class="wd-tile wd-metric" data-widget=(kind) data-size=(size) data-issue=[m.issue.then_some("true")] {
+        div class="wd-tile wd-metric" data-widget=(kind) data-issue=[m.issue.then_some("true")] {
             button type="button" class="wd-body" id=[(!preview).then(|| format!("wd-open-{id}"))]
                 aria-label=(format!("View {title}")) aria-description=(description) aria-haspopup="dialog"
                 data-act="deck-metric" data-id=(id) {
                 span class="wd-cap" { (icon(symbol)) b { (title) } }
                 (amount(&m))
                 @if m.issue { span class="wd-alert-mark" aria-hidden="true" { "!" } }
+                @if !note.is_empty() && note != "No data" { small class="wd-inline-note" { (note) } }
+                @if !graph.0.is_empty() { span class="wd-inline-chart" { (graph) } }
             }
             (gear(a, card, title))
         }
@@ -1020,7 +1006,6 @@ fn bar(percent: Option<f64>) -> Markup {
 
 fn storage_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     let id = s(&card["id"]);
-    let size = s(&card["size"]);
     let title = text_or(&card["name"], "Storage");
     let disks = drive_readings(card, &a.metrics, arr(&feed["disks"]), a.admin());
     let detail = match &a.deck.detail {
@@ -1028,7 +1013,7 @@ fn storage_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
         _ => None,
     };
     html! {
-        div class="wd-tile wd-storage" data-widget="storage" data-size=(size) {
+        div class="wd-tile wd-storage" data-widget="storage" {
             div class="wd-cap" {
                 b { (title) }
                 button type="button" disabled[a.busy] aria-label=(format!("Select drives for {title}"))
@@ -1073,6 +1058,12 @@ fn drive_summary(drive: &Drive) -> Markup {
             strong {
                 span class="wd-value" { (value) }
                 " " em { (status) }
+            }
+            @if let (Some(total), Some(percent)) = (drive.total, drive.percent) {
+                span class="wd-inline-drive" {
+                    small { (&drive.display) " free · " (capacity(total)) " total" }
+                    (bar(Some(percent)))
+                }
             }
         }
     }
@@ -1146,7 +1137,6 @@ fn guests(summary: &ClusterSummary) -> String {
 
 fn cluster_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     let id = s(&card["id"]);
-    let size = s(&card["size"]);
     let cluster = cluster(card, feed).unwrap_or(&Value::Null);
     let title = text_or(&card["name"], text_or(&cluster["name"], "Proxmox"));
     let nodes = arr(&cluster["nodes"]);
@@ -1172,7 +1162,7 @@ fn cluster_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
         "up"
     };
     html! {
-        div class="wd-tile wd-cluster" data-widget="cluster" data-size=(size) data-issue=[issue.then_some("true")] {
+        div class="wd-tile wd-cluster" data-widget="cluster" data-issue=[issue.then_some("true")] {
             button type="button" class="wd-body" aria-label=(format!("View {title}"))
                 aria-description=(format!("{summary} · {quorum}")) data-act="deck-cluster" data-id=(id) data-extra=(s(&cluster["id"])) {
                 span class="wd-cap" {
@@ -1180,17 +1170,14 @@ fn cluster_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
                     b { (title) }
                     span class="wd-badge" data-state=(badge) { (summary) }
                 }
-                @if size != "small" {
+                @if usage.cpu.is_some() || usage.ram.is_some() {
                     span class="wd-load" {
                         span { "CPU " (bar(usage.cpu)) b { (reading(usage.cpu, "%")) } }
                         span { "RAM " (bar(usage.ram)) b { (reading(usage.ram, "%")) } }
                     }
                 }
-                @if size == "large" || cluster["quorum"] == false {
-                    small {
-                        @if size == "large" { (guests) " · " }
-                        (quorum)
-                    }
+                @if cluster["quorum"] == false {
+                    small { (quorum) }
                 }
                 span class="wd-nodes" {
                     @for n in nodes.iter().take(5) {

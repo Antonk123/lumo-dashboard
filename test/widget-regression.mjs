@@ -513,36 +513,69 @@ test('removing the last drive leaves an empty draft until Automatic is selected'
   assert.equal(await widget('storage').locator('[data-disk="Scratch"]').count(), 1);
 });
 
-test('mixed squares share a row on mobile and the Proxmox panel stays compact', async () => {
+test('overview and drive cards adapt to the available width regardless of legacy size', async () => {
   const saved = await dashboard();
-  const cards = ['apps', 'favorites', 'system', 'storage'].map(type => ({
-    ...saved.cards.find(card => card.type === type),
-    size: type === 'system' ? 'large' : 'medium',
-  }));
-  cards.push({ id: 'cluster-fixture', type: 'cluster', size: 'small' });
+  const [apps, system, storage] = ['apps', 'system', 'storage'].map(type => saved.cards.find(card => card.type === type));
+  const unifi = { id: 'adaptive-unifi', type: 'unifi', metric: 'download', size: 'medium' };
+  const cards = [
+    { ...apps, size: 'small' }, unifi, { ...system, size: 'large' },
+    { ...storage, size: 'small' }, { ...storage, id: 'other-storage', name: 'Other storage', size: 'large' },
+    { id: 'cluster-fixture', type: 'cluster', size: 'small' },
+  ];
   try {
     await dashboard({ ...saved, cards });
-    await feed({ ...fresh, clusters: [{
+    await feed({ ...fresh, stats: { downloadMbps: 137.52, latencyMs: 8 }, history: { downloadMbps: [132, 140, 137.52] }, clusters: [{
       id: 'lab', name: 'Lab', quorum: true,
       nodes: ['east', 'west', 'north'].map(id => ({
         id, name: id, online: true, cpu: 20, ram: 30, vms: 1, containers: 2,
       })),
     }] });
-    await page.setViewportSize({ width: 393, height: desktop.height });
     await reload('fresh');
-    const tiles = await page.locator('.wd-cards > .wd-metric').evaluateAll(nodes => nodes.map(node => {
-      const { left, right, top, height } = node.getBoundingClientRect();
-      return { left, right, center: top + height / 2 };
+    const graph = widget('unifi').locator('.wd-inline-chart .wd-chart');
+    await graph.waitFor({ state: 'attached' });
+    const drives = page.locator('.wd-drives > button');
+    const tileWidths = locator => locator.evaluateAll(nodes => nodes.map(node => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height };
     }));
-    assert.equal(tiles.length, 3);
-    assert.ok(tiles.every(tile => Math.abs(tile.center - tiles[0].center) < 1));
-    assert.ok(tiles[0].right < tiles[1].left && tiles[1].right < tiles[2].left);
-
+    for (const width of [320, 393, 495, 780, 850]) {
+      await page.setViewportSize({ width, height: desktop.height });
+      const tiles = await tileWidths(page.locator('.wd-cards > .wd-metric'));
+      assert.equal(tiles.length, 3);
+      assert.ok(tiles.every(tile => Math.abs(tile.width - tiles[0].width) < 1 && tile.y === tiles[0].y));
+      assert.ok(tiles.every(tile => Math.abs(tile.height - tiles[0].height) < 1));
+      assert.ok(tiles[0].x + tiles[0].width < tiles[1].x && tiles[1].x + tiles[1].width < tiles[2].x);
+      const driveBoxes = await tileWidths(drives);
+      assert.equal(driveBoxes.length, 6);
+      assert.ok(driveBoxes.every(tile => Math.abs(tile.width - tiles[0].width) < 1));
+      const [first] = tiles;
+      if (width < 600) {
+        assert.ok(Math.abs(first.width - first.height) < 1);
+        assert.equal(await graph.isVisible(), false);
+        assert.equal(await drives.first().locator('.wd-inline-drive').isVisible(), false);
+      } else {
+        assert.ok(first.width > first.height * 1.5);
+        const row = await page.locator('.wd-cards').boundingBox();
+        assert.ok(tiles[2].x + tiles[2].width - first.x > row.width - 2);
+        assert.ok(await graph.isVisible());
+        const headline = widget('unifi').locator('.wd-body > strong');
+        assert.equal(await widget('unifi').locator('.wd-inline-note').innerText(), '8 ms latency');
+        assert.equal(await reading(headline), '137.52 Mbit/s');
+        const [value, unit] = await headline.locator('.wd-value, em').evaluateAll(elements => elements.map(el => {
+          const { x, y, height } = el.getBoundingClientRect();
+          return { x, y, height, fits: el.scrollWidth <= el.clientWidth + 1 };
+        }));
+        assert.ok(unit.x > value.x && unit.y < value.y + value.height);
+        assert.ok(value.fits && unit.fits, `the full UniFi reading fits beside the graph at ${width}px`);
+        assert.ok(await drives.first().locator('.wd-inline-drive .wd-bar').isVisible());
+        assert.match(await drives.nth(1).locator('.wd-inline-drive').innerText(), /20% free · 5 MB total/);
+      }
+    }
     const cluster = widget('cluster');
     await cluster.getByText('3/3 online', { exact: true }).waitFor();
     for (const width of [621, desktop.width]) {
       await page.setViewportSize({ width, height: desktop.height });
-      assert.ok((await cluster.boundingBox()).width <= 480);
+      assert.ok((await cluster.boundingBox()).width <= 580);
       const nodes = await cluster.locator('.wd-nodes > span').evaluateAll(items => items.map(item => {
         const { top, right } = item.getBoundingClientRect();
         return { top, right };
@@ -551,13 +584,19 @@ test('mixed squares share a row on mobile and the Proxmox panel stays compact', 
       const panel = await cluster.boundingBox();
       assert.ok(nodes.every(node => node.top === nodes[0].top && node.right <= panel.x + panel.width));
     }
+
+    await dashboard({ ...saved, cards: [unifi] });
+    // The one-card layout has no System tile for reload().
+    await page.goto(home);
+    await widget('unifi').waitFor();
+    assert.ok((await widget('unifi').boundingBox()).width <= 360, 'one card stays capped');
   } finally {
     await dashboard(saved);
     await page.setViewportSize(desktop);
   }
 });
 
-test('all 16 widget types resize in the preview and after saving and reloading', async () => {
+test('all 16 widget types have an automatic preview and fit after saving and reloading', async () => {
   const snapshot = {
     ...fresh,
     stats: { downloadMbps: 230, queued: 3, temperatureC: 21, running: 6, blockedPercent: 12, backupOk: 2 },
@@ -587,16 +626,18 @@ test('all 16 widget types resize in the preview and after saving and reloading',
     nodes => nodes.map(node => node.getAttribute('aria-label')),
   );
   assert.equal(titles.length, 16);
+  const overview = dialog().locator('section').filter({ has: dialog().getByRole('heading', { name: 'Overview', exact: true }) });
+  assert.equal(await overview.locator('.ws-title').nth(3).locator('small').innerText(), 'Page 1');
+  assert.equal(await overview.locator('.ws-title').nth(6).locator('small').innerText(), 'Page 2');
 
-  const prior = new Map();
+  const measured = new Set();
   const widths = [320, 393, 495, 850, desktop.width];
-  async function measure(root, surface, size) {
+  async function measure(root, surface) {
     const boxes = await root.locator('.wd-tile').evaluateAll(tiles => tiles.map(tile => {
       const nodes = tile.dataset.widget === 'storage' ? [...tile.querySelectorAll('.wd-drives > button')] : [tile];
       const [first] = nodes;
       return {
-        type: tile.dataset.widget, size: tile.dataset.size,
-        width: first.offsetWidth, height: first.offsetHeight,
+        type: tile.dataset.widget, width: first.offsetWidth, height: first.offsetHeight,
         square: nodes.every(node => Math.abs(node.offsetWidth - node.offsetHeight) <= 1),
         overflow: [tile, ...nodes].some(node => node.scrollWidth > node.clientWidth + 1),
       };
@@ -604,98 +645,50 @@ test('all 16 widget types resize in the preview and after saving and reloading',
     assert.ok(boxes.length);
     for (const box of boxes) {
       const key = surface + ' ' + box.type;
-      assert.equal(box.size, size.toLowerCase(), key);
-      assert.equal(box.overflow, false, key + ' ' + size);
-      const old = prior.get(key);
-      if (box.type !== 'cluster') assert.ok(box.square, key + ' is square');
-      if (old && old.size !== box.size) {
-        assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);
-        if (box.type !== 'cluster' || surface === 'preview') assert.ok(box.width > old.width, key);
+      assert.equal(box.overflow, false, key);
+      if (box.type !== 'cluster' && surface !== 'preview') {
+        if (surface < 600) assert.ok(box.square, key + ' is square');
+        else assert.ok(box.width > box.height, key + ' uses a wider card');
       }
-      prior.set(key, box);
+      measured.add(key);
     }
   }
 
-  for (const size of ['Small', 'Medium', 'Large']) {
-    if (size !== 'Small') await click('Widgets');
-    for (const name of titles) {
-      await studio(name);
-      await studio(size);
-      await measure(dialog(), 'preview', size);
-      if (name === 'Configure Uptime Kuma') assert.equal(await reading(dialog().locator('.ws-preview strong')), '99 %');
-      await studio('Apply');
-    }
-    await studio('Save widgets');
-    await dialog().waitFor({ state: 'hidden' });
-    for (const width of widths) {
-      await page.setViewportSize({ width, height: desktop.height });
-      await reload('fresh');
-      for (let i = 0; i < 3; i++) {
-        if (i) await click('Next widgets');
-        await measure(page.locator('.widget-deck'), width, size);
-        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      }
-    }
-    assert.equal(prior.size, 16 * (widths.length + 1));
+  for (const name of titles) {
+    await studio(name);
+    assert.equal(await dialog().getByText('Size', { exact: true }).count(), 0);
+    await measure(dialog(), 'preview');
+    if (name === 'Configure Uptime Kuma') assert.equal(await reading(dialog().locator('.ws-preview strong')), '99 %');
+    await studio('Apply');
   }
-
+  await studio('Save widgets');
+  await dialog().waitFor({ state: 'hidden' });
+  assert.ok((await dashboard()).cards.every(card => card.size === 'medium'), 'new cards store the default size');
+  for (const width of widths) {
+    await page.setViewportSize({ width, height: desktop.height });
+    await reload('fresh');
+    for (let i = 0; i < 3; i++) {
+      if (i) await click('Next widgets');
+      await measure(page.locator('.widget-deck'), width);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+    }
+  }
+  assert.equal(measured.size, 16 * (widths.length + 1));
 });
 
-test('editing one saved size leaves the surrounding squares the same size', async () => {
+test('editing a widget leaves its legacy size unchanged', async () => {
   const saved = await dashboard();
-  const storageCard = saved.cards.find(card => card.type === 'storage');
-  const secondary = { ...storageCard, id: 'extra-storage', name: 'Secondary storage', size: 'medium' };
-  const storage = page.locator('[data-widget="storage"]').filter({ has: button('Select drives for Storage') });
-  const otherStorage = page.locator('[data-widget="storage"]').filter({ has: button('Select drives for Secondary storage') });
-  const squareWidths = (locator) => locator.evaluateAll(tiles => tiles.map(tile => {
-    const { width, height } = tile.getBoundingClientRect();
-    return { width, height };
-  }));
-  const neighbors = page.locator('.wd-cards > .wd-metric:not([data-widget="system"])');
-  const confirmSize = async (size) => {
-    await studio(size);
+  try {
+    await dashboard({ ...saved, cards: saved.cards.map(card => card.type === 'system' ? { ...card, size: 'large' } : card) });
+    await reload('fresh');
+    const open = await details('Lumo', 'system');
+    await click('Configure', open);
+    await dialog().getByLabel('Display name', { exact: true }).fill('My status');
     await studio('Save changes');
     await dialog().waitFor({ state: 'hidden' });
-  };
-  try {
-    await dashboard({ ...saved, cards: [...saved.cards, secondary] });
-    for (const width of [320, 850]) {
-      await page.setViewportSize({ width, height: desktop.height });
-      await reload('fresh');
-      const originalNeighbors = await squareWidths(neighbors);
-      const originalOtherStorage = await squareWidths(otherStorage.locator('.wd-drives > button'));
-      let metricWidth = 0;
-      let driveWidth = 0;
-      for (const size of ['Small', 'Medium', 'Large']) {
-        if (width > 620) await click('Configure Lumo');
-        else {
-          await details('Lumo', 'system');
-          await click('Configure', dialog());
-        }
-        await confirmSize(size);
-        await click('Select drives for Storage', storage);
-        await confirmSize(size);
-        const [metric] = await squareWidths(widget('system'));
-        const drives = await squareWidths(storage.locator('.wd-drives > button'));
-        assert.ok(metric.width > metricWidth && drives[0].width > driveWidth);
-        for (const square of [metric, ...drives]) {
-          assert.ok(Math.abs(square.width - square.height) < 1);
-          assert.ok(Math.abs(square.width - metric.width) < 1, 'equal sizes use equal edges');
-        }
-        const warning = button('View Pool · Low space', storage).locator('em');
-        assert.ok(await warning.evaluate(el => el.scrollWidth <= el.clientWidth + 1), 'the unit and warning fit');
-        assert.deepEqual(await squareWidths(neighbors), originalNeighbors);
-        assert.deepEqual(await squareWidths(otherStorage.locator('.wd-drives > button')), originalOtherStorage);
-        metricWidth = metric.width;
-        driveWidth = drives[0].width;
-      }
-      const open = await details('Lumo', 'system');
-      await click('Configure', open);
-      await studio('Small');
-      await studio('Cancel');
-      await dialog().waitFor({ state: 'hidden' });
-      assert.equal((await widget('system').boundingBox()).width, metricWidth);
-    }
+    const edited = (await dashboard()).cards.find(card => card.type === 'system');
+    assert.equal(edited.name, 'My status');
+    assert.equal(edited.size, 'large');
   } finally {
     await dashboard(saved);
     await page.setViewportSize(desktop);

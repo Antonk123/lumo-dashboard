@@ -52,49 +52,12 @@
 .wd-cards {
   touch-action: pan-y pinch-zoom;
 }
-/* Share spare space by size. A fixed basis keeps compact neighbours usable. */
-.wd-tile[data-size='small'] {
-  --weight: 0.55;
-  --square-scale: 0.92;
-  --cluster-max: 480px;
-  --span: 72%;
-  --height: 94px;
-  --inset: 10px;
-}
-.wd-tile[data-size='medium'] {
-  --weight: 1;
-  --square-scale: 1;
-  --cluster-max: 580px;
-  --span: 86%;
-  --height: 132px;
-  --inset: 14px;
-}
-.wd-tile[data-size='large'] {
-  --weight: 1.65;
-  --square-scale: 1.18;
-  --cluster-max: 680px;
-  --span: 100%;
-  --height: 172px;
-  --inset: 20px;
-}
-.wd-cards > .wd-tile {
-  flex: var(--weight) 1 152px;
-}
 .wd-pinned {
   flex-wrap: wrap;
 }
-.wd-pinned > .wd-tile {
-  flex: var(--weight) 1 34%;
-}
-.wd-cards > :only-child,
-.wd-pinned > :last-child:nth-child(odd) {
-  flex: none;
-  width: min(100%, max(230px, var(--span)));
-}
-.wd-drives {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+.wd-pinned > .wd-cluster {
+  flex: 1 1 min(100%, 340px);
+  max-width: 580px;
 }
 .wd-tile,
 .wd-modal {
@@ -141,8 +104,7 @@
   justify-content: flex-start;
   gap: 0;
   text-align: left;
-  padding: var(--inset) var(--pad);
-  min-height: var(--height);
+  padding: 14px var(--pad);
   border-radius: inherit;
   border: none;
   width: 100%;
@@ -203,16 +165,6 @@
   font-size: 13px;
   margin-top: 7px;
   color: var(--muted);
-}
-.wd-body .wd-chart {
-  position: absolute;
-  right: var(--pad);
-  bottom: 25px;
-  width: 40%;
-  height: 32px;
-}
-.wd-body:has(.wd-chart) > :is(strong, small, .wd-extra) {
-  max-width: 54%;
 }
 .wd-chart {
   color: var(--tone);
@@ -369,8 +321,6 @@
   min-width: 0;
 }
 .wd-storage {
-  padding: var(--inset) var(--pad);
-  min-height: var(--height);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -529,12 +479,6 @@
   .wd-body strong {
     font-size: 34px;
   }
-  .wd-body .wd-chart {
-    width: 34%;
-  }
-  .wd-body:has(.wd-chart) > :is(strong, small, .wd-extra) {
-    max-width: 61%;
-  }
   .wd-load,
   .wd-drives {
     gap: 13px;
@@ -546,15 +490,6 @@
   }
   .wd-storage .wd-cap small {
     display: none;
-  }
-  .wd-body:has(.wd-chart) > :is(strong, small, .wd-extra) {
-    max-width: 100%;
-  }
-  .wd-body .wd-chart {
-    position: static;
-    width: 100%;
-    margin-top: 9px;
-    height: 26px;
   }
   .wd-gear {
     top: 5px;
@@ -616,18 +551,6 @@
     background: #171c306b;
     border: 0;
   }
-  .wd-tile[data-size='small'] {
-    --height: 64px;
-    --inset: 8px;
-  }
-  .wd-tile[data-size='medium'] {
-    --height: 94px;
-    --inset: 10px;
-  }
-  .wd-tile[data-size='large'] {
-    --height: 128px;
-    --inset: 14px;
-  }
   .wd-drives button {
     min-height: 56px;
   }
@@ -662,16 +585,9 @@
   .wd-body strong em {
     font-size: 11px;
   }
-  .wd-body .wd-chart {
-    height: 19px;
-    margin-top: 6px;
-  }
   .wd-metric .wd-body > small,
   .wd-extra {
     font-size: 12px;
-  }
-  .wd-metric[data-issue][data-size='medium'] .wd-body .wd-chart {
-    display: none;
   }
   .wd-extra {
     margin-top: 4px;
@@ -720,10 +636,8 @@
     width: 100%;
   }
 }
-/* Fixed edges keep a resize local. Leave room for two Medium squares and one
-   Large, with a fraction of a pixel for flex rounding. */
 :is(.wd-cards, .wd-drives)[data-deck-square] {
-  --medium-edge: min(154px, calc((100% - 2 * var(--gap) - 0.5px) / 3.2));
+  --tile-edge: min(154px, calc((100% - 2 * var(--gap) - 0.5px) / 3));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -764,9 +678,10 @@
 .wd-cards[data-deck-square] > .wd-tile,
 .wd-drives[data-deck-square] > button {
   flex: none;
-  width: calc(var(--medium-edge) * var(--square-scale, 1));
+  width: var(--tile-edge);
   min-height: 0;
   aspect-ratio: 1;
+  container-name: wd-card;
   container-type: inline-size;
 }
 :is(.wd-cards, .wd-drives)[data-deck-square] .wd-body {
@@ -838,16 +753,115 @@
   font-weight: 650;
   line-height: 1;
 }
-@media (width > 620px) {
-  .wd-pinned[data-deck-live] > .wd-cluster {
-    max-width: var(--cluster-max, 580px);
+.wd-inline-note,
+.wd-inline-chart,
+.wd-inline-drive {
+  display: none;
+}
+@media (min-width: 600px) {
+  :is(.wd-cards, .wd-drives)[data-deck-square] {
+    align-items: stretch;
   }
-  .wd-cards[data-deck-square][data-deck-live] .wd-body {
-    --tile-icon-row: 36px;
+  .wd-cards[data-deck-square] > .wd-tile,
+  .wd-drives[data-deck-square] > button {
+    flex: 1 1 calc((100% - 2 * var(--gap) - 0.5px) / 3);
+    width: auto;
+    max-width: 440px;
+    aspect-ratio: auto;
+  }
+  :is(.wd-cards, .wd-drives)[data-deck-square] > :last-child:nth-child(3n + 1) {
+    max-width: min(360px, 100%);
+  }
+  :is(.wd-cards, .wd-drives)[data-deck-square] .wd-body {
+    align-content: center;
+    min-height: 112px;
+    padding: 10px 12px;
   }
   .wd-cards[data-deck-square] .wd-gear {
     top: 0;
     right: 0;
+  }
+  .wd-cards[data-deck-square] .wd-alert-mark {
+    inset-inline-start: auto;
+    inset-inline-end: 45px;
+    inset-block-start: 14px;
+  }
+  @container wd-card (min-width: 174px) {
+    :is(.wd-cards, .wd-drives)[data-deck-square] .wd-body {
+      grid-template: 'title' 24px 'reading' 34px 'detail' 24px / minmax(0, 1fr);
+      gap: 4px 8px;
+      text-align: left;
+    }
+    :is(.wd-cards, .wd-drives)[data-deck-square] .wd-cap {
+      grid-area: title;
+      display: flex;
+      gap: 6px;
+    }
+    :is(.wd-cards, .wd-drives)[data-deck-square] .wd-cap > svg {
+      width: 19px;
+      height: 19px;
+    }
+    :is(.wd-cards, .wd-drives)[data-deck-square] .wd-cap > b {
+      display: block;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .wd-cards[data-deck-live] .wd-cap {
+      padding-inline-end: 32px;
+    }
+    .wd-cards[data-deck-live] [data-issue] .wd-cap {
+      padding-inline-end: 50px;
+    }
+    :is(.wd-cards, .wd-drives)[data-deck-square] .wd-body > strong {
+      grid-area: reading;
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      min-width: 0;
+    }
+    .wd-inline-note,
+    .wd-inline-drive {
+      grid-area: detail;
+      min-width: 0;
+      align-self: center;
+    }
+    .wd-inline-note,
+    .wd-inline-drive > small {
+      display: block;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      font-size: 12px;
+      line-height: 1.25;
+    }
+    .wd-inline-drive {
+      display: grid;
+      gap: 3px;
+      color: var(--muted);
+    }
+    .wd-inline-drive .wd-bar {
+      height: 4px;
+    }
+  }
+  @container wd-card (min-width: 230px) {
+    .wd-cards[data-deck-square] .wd-body:has(.wd-inline-chart) {
+      grid-template: 'title title' 24px 'reading chart' 34px 'detail chart' 24px / minmax(0, 1fr) min(34%, 128px);
+    }
+    .wd-inline-chart {
+      display: block;
+      grid-area: chart;
+      align-self: center;
+      min-width: 0;
+      height: 32px;
+    }
+    .wd-inline-chart .wd-chart {
+      width: 100%;
+      height: 100%;
+    }
+    .wd-inline-chart.wd-bins,
+    .wd-inline-chart .wd-bins {
+      gap: 1px;
+    }
   }
 }
 @media (max-width: 380px) {
