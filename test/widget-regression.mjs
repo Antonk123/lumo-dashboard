@@ -591,6 +591,15 @@ test('overview and drive cards adapt to the available width regardless of legacy
     await page.goto(home);
     await widget('unifi').waitFor();
     assert.ok((await widget('unifi').boundingBox()).width <= 360, 'one card stays capped');
+
+    await dashboard({ ...saved, cards: [{ ...storage, drives: [{ id: 'pool' }, { id: 'cache' }] }] });
+    await page.goto(home);
+    await drives.first().waitFor();
+    assert.equal(await drives.count(), 2);
+    const readingBox = await drives.first().locator('strong').boundingBox();
+    const capacityBox = await drives.first().locator('.wd-inline-drive').boundingBox();
+    assert.ok(capacityBox.x > readingBox.x + readingBox.width, 'wide drives show capacity beside the reading');
+    assert.ok(capacityBox.y < readingBox.y + readingBox.height);
   } finally {
     await dashboard(saved);
     await page.setViewportSize(desktop);
