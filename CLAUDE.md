@@ -23,11 +23,11 @@ Local Unix development with the Rust toolchain and Node 22.18+ for test drivers 
 npm run build          # sh native/build.sh
 npm test               # Rust workspace, after building web assets
 npm start              # http://127.0.0.1:8080, data in ./data
-node smoke.mjs http://127.0.0.1:8080 local 'My dashboard' --native
+node smoke.mjs http://127.0.0.1:8080 local 'My dashboard'
 ```
 
 - Rebuild after changing source or assets. For browser tests run `npm ci --ignore-scripts`, install Chromium via `npx playwright install chromium` or set `CHROMIUM`, then run `npm run test:ui`. Set `SHOTS=<dir>` to keep screenshots from `test/browser.mjs`.
-- `npm run check` wraps `bash native/check.sh`. `npm run check:reference` builds React into `dist/` and runs the original Node tests. After that build, `node --test test/api.test.mjs` runs one file against Node. Use `LUMO_RUST_BIN` with an absolute executable path for Rust on Linux.
+- `npm run check` wraps `bash native/check.sh`. The test container runs HTTP and UI tests against the mounted Rust binary. For a single local test set `LUMO_RUST_BIN` to an absolute path and run `node --test test/api.test.mjs` on Linux.
 - Python tools (3.11+, stdlib; the collector also needs `urllib3` 2.x):
   - `python3 tools/test_collector.py`
   - `python3 -B -m unittest discover -s tools -p test_hermes_handoff.py -v`
@@ -35,16 +35,16 @@ node smoke.mjs http://127.0.0.1:8080 local 'My dashboard' --native
 - There is no lint or format script.
 - First launch creates `data/setup-code`; that single-use code enrolls the administrator. Tests create their own temporary data directories.
 
-CI (`.github/workflows/delivery.yml`) runs the Node reference and Python tests, builds the root image and uses that image for the Docker suite and `ci/smoke.sh`.
+CI (`.github/workflows/delivery.yml`) runs the Python tests, builds the root image and uses that image for the Docker suite and `ci/smoke.sh`.
 
 ## Architecture
 
 ### Server (`native/server/src/`)
 
 - `main.rs` selects an explicit command. `server.rs` owns the Axum app, settings, security headers, health and embedded files. `auth.rs` handles accounts, scrypt, sessions and rate limits. `dashboard.rs` validates layouts, reconciles projections and manages SQLite transactions. `updates.rs` handles feed change notifications.
-- Shared code in `rust/src/` includes HTTP policy, discovery parsing, Watchlist and backup. A new persistent file with user or operator input requires a review of `rust/src/backup.rs` and `docs/BACKUP.md`.
+- Server code in `native/server/src/` includes HTTP policy, discovery parsing, Watchlist and backup. A new persistent file with user or operator input requires a review of `native/server/src/backup.rs` and `docs/BACKUP.md`.
 - The web process reads snapshots from disk. It never contacts providers, scans the network or holds provider credentials. Keep `collect` and `hermes` separate operator processes.
-- The root `.mjs` server modules and `src/*.tsx` are the original Node and React reference. `rust/Dockerfile` builds the Rust and React reference. Keep both usable for comparison and interoperability tests.
+- The release build uses only the Rust workspace and its static assets. Node runs test drivers and npm shortcuts. Keep test tooling out of the web image.
 
 ### Three dashboard representations
 
@@ -70,16 +70,16 @@ Leptos renders on the server and hydrates in the browser. Shared session and scr
 
 `docs/HERMES-HANDOFF.md` is the contract; read it before changing either side.
 
-- Lumo side (`rust/src/attention/`, `native/ui/src/attention.rs`): an admin reviews the exact alert preview, then explicitly sends. `POST /api/attention/hermes` binds key and preview bytes with an ephemeral HMAC tag and answers `412` if the preview or snapshot changed. The request goes to `attention-hermes/request.json` only when a fresh `heartbeat.json` exists. One outstanding job, 600 UTF-8 bytes of model text.
+- Lumo side (`native/server/src/attention/`, `native/ui/src/attention.rs`): an admin reviews the exact alert preview, then explicitly sends. `POST /api/attention/hermes` binds key and preview bytes with an ephemeral HMAC tag and answers `412` if the preview or snapshot changed. The request goes to `attention-hermes/request.json` only when a fresh `heartbeat.json` exists. One outstanding job, 600 UTF-8 bytes of model text.
 - Consumer side (`native/server/src/hermes.rs` or `tools/hermes_handoff.py`): runs outside the web container, claims the request in a durable journal before inference, runs one tool-free Hermes turn and publishes `result.json`. An ambiguous or interrupted claim is settled as failed and is never rerun.
 - Raw display names, check IDs, URLs and provider messages must not reach the model text. Aliases come only from the built-in product names and the operator's private `hermes-aliases.json`, never inferred from names. Never add installation-specific names to code, tests or docs.
-- Message validation exists on both sides (`valid_message` in `rust/src/attention/mod.rs`, the worker's own checks). Keep them in step.
+- Message validation exists on both sides (`valid_message` in `native/server/src/attention/mod.rs`, the worker's own checks). Keep them in step.
 
 `tools/reconcile.py` is an optional pull-based updater for a Portainer-managed installation; its contract is in `docs/DELIVERY.md`. `native/server/src/collector.rs` and `tools/collector.py` are exporters for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
 
 ## Container and delivery
 
-- The root Dockerfile builds `/lumo` with the client embedded. Check the `.dockerignore` allowlist when adding source directories or assets. The two comparison builds have their own allowlists in `rust/`.
+- The root Dockerfile builds `/lumo` with the client embedded. Check the `.dockerignore` allowlist when adding source directories or assets. The test driver uses `test/Dockerfile.dockerignore`.
 - The container runs with a read-only root filesystem; only `/app/data` is writable.
 - Branch flow: work goes to `dev` through a pull request, and `dev` reaches `main` through a pull request once the development build is accepted. `main` is protected (pull request, passing `check`, branch up to date).
 - A push to `dev` or `main` builds and publishes a multi-arch image and verifies it by digest. `dev` then moves the `edge` tag, `main` moves `latest`. Installations may follow a tag automatically, and any merge, including a docs-only one, produces a new digest. Treat every merge to either branch as a delivery, not a routine push.

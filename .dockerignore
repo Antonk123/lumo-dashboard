@@ -8,9 +8,5 @@
 !native/build.sh
 !native/install-bindgen.sh
 !native/index.html
-!rust/src/attention/**
-!rust/src/discovery.rs
-!rust/src/backup.rs
-!rust/src/http.rs
 !public/**
 !src/*.css

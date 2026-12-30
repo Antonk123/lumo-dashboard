@@ -10,9 +10,9 @@ The default Lumo build contains the web server, the rendered UI, static assets a
 
 - **core** defines the initial session and screen data shared by both compilation targets.
 - **server** uses Axum and Tokio. SQLx manages sessions, scrypt authentication and dashboard transactions on SQLite. The app has one dashboard model. Each save also maintains the two legacy projections required for rollback. A bounded cache keeps serialized responses by user and view. A dedicated SQLite reader checks `data_version` before reuse, including after writes by an older version.
-- **ui** renders the same Rust views on the server and in the browser. Leptos handles server rendering, hydration and reactive state. Maud produces escaped markup and a small DOM reconciler updates controls in place. The interactive dashboard requires WebAssembly and JavaScript for the generated wasm-bindgen loader. The existing offline service worker, CSS, fonts, artwork and icons preserve the original design. No React or npm build runs in the native image.
+- **ui** renders the same Rust views on the server and in the browser. Leptos handles server rendering, hydration and reactive state. Maud produces escaped markup and a small DOM reconciler updates controls in place. The interactive dashboard requires WebAssembly and JavaScript for the generated wasm-bindgen loader. The existing offline service worker, CSS, fonts, artwork and icons preserve the original design.
 - The web process has no provider credentials. It reads snapshots published by a separate operator. An authenticated admin event stream announces changes with a refresh signal. Periodic reads and visible-tab refresh also work when streaming is unavailable.
-- The two Rust targets share HTTP policy, backup, discovery snapshot validation and Watchlist logic in [rust/src](../rust/src). They can read each other's databases and backups. Test the [rollback procedure](../docs/DELIVERY.md) on a copy before any deployment.
+- [Server modules](server/src) implement HTTP policy, backup, discovery snapshot validation and Watchlist logic. Test the [rollback procedure](../docs/DELIVERY.md) on a copy before upgrading.
 
 ## Commands
 
@@ -37,7 +37,7 @@ On Unix, use Rust with the `wasm32-unknown-unknown` target. The installer reads 
 
 The release build precompresses the WASM module with Brotli quality 11 on the build host. The WASM client uses the browser's URL parser for link validation, normalization and hostname lookup, and Unicode regular expressions for Ask Hermes. Server rendering and API validation use the Rust implementations.
 
-With 64 apps on Linux/arm64 and Edge, `native/client.mjs` measured 293,776 encoded bytes of WASM, JS and CSS for `7911d5d` and 591,516 for `61dc46a`. Both releases had a 110 ms median over five empty-cache loads after warm-up.
+With 64 apps on Linux/arm64 and Edge, the historical browser benchmark measured 293,776 encoded bytes of WASM, JS and CSS for `7911d5d` and 591,516 for `61dc46a`. Both releases had a 110 ms median over five empty-cache loads after warm-up.
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -50,14 +50,13 @@ npm run test:ui
 
 # With Docker
 bash native/check.sh
-bash native/compare.sh
 ```
 
 Run `sh native/build.sh --web-only` to generate `native/web` on its own.
 
-The Linux check runs the HTTP and backup tests, [cross-runtime cases](../rust/parity.mjs) and [native contracts](contract.mjs) against the release executable. Three tests that monkey-patch Node's clock and filesystem are Node-only. The Rust suite exercises the corresponding snapshot and timing checks. The browser suite covers shortcut validation and hostname search, and checks the Ask Hermes preview, UTF-8 byte limit and input validation in the native client.
+The Linux check runs the HTTP and backup tests, [compatibility cases](../test/parity.mjs) and [native contracts](contract.mjs) against the release executable. Rust tests cover snapshot identity and timing boundaries. Browser tests cover shortcut validation, hostname search, the Ask Hermes preview, UTF-8 byte limit and input validation.
 
-The comparison rebuilds both reference images from Git commit `5747ba6` and the native image from this checkout. It requires local Git history. With the three images already built, use `SKIP_BUILD=1 ROUNDS=5 bash native/compare.sh`. The [load generator](../rust/bench.mjs) is unchanged. No production data is used.
+The comparison tools and original builds used for the measurements below are preserved in Git history at `7e69594`. The current checkout builds only Rust and WebAssembly.
 
 ## Three-way comparison
 
@@ -67,7 +66,7 @@ The native image is built from `75ea834`. The two reference images come from `57
 
 ### Server
 
-Each of [five rounds](results.csv) used fresh volumes, rotating order, a member with 64 apps, eight favorites and eight groups, then 500 warm-up reads. The driver timed 1,000 sequential GETs, 10,000 GETs across eight clients and 100 sequential theme changes. The table shows medians across the five per-run measurements. RSS comes from the server process only. CPU counts the server's ticks during concurrent reads. See [the reference methodology](../rust/README.md).
+Each of [five rounds](results.csv) used fresh volumes, rotating order, a member with 64 apps, eight favorites and eight groups, then 500 warm-up reads. The driver timed 1,000 sequential GETs, 10,000 GETs across eight clients and 100 sequential theme changes. The table shows medians across the five per-run measurements. RSS comes from the server process only. CPU counts the server's ticks during concurrent reads.
 
 | Metric | Node + React | Rust + React | Rust + WASM |
 | --- | ---: | ---: | ---: |
@@ -88,7 +87,7 @@ A separate [write/read experiment](after-write.csv) isolates that effect. In a d
 
 ### Browser
 
-Run `node native/client.mjs` after building the three images. [Raw results](client-results.csv) include a warm-up round (0) that is excluded from the medians. A local headless Microsoft Edge browser with a 1440 × 930 viewport loaded an authenticated member dashboard in a fresh context and reloaded it. The timer stops once eight favorite links have layout and are outside the inert server-rendered subtree. This is a readiness indicator, not a timing of the first frame or a measured click. The test uses loopback with no network throttling.
+[Raw results](client-results.csv) include a warm-up round (0) that is excluded from the medians. A local headless Microsoft Edge browser with a 1440 × 930 viewport loaded an authenticated member dashboard in a fresh context and reloaded it. The timer stops once eight favorite links have layout and are outside the inert server-rendered subtree. This is a readiness indicator, not a timing of the first frame or a measured click. The test uses loopback with no network throttling.
 
 | Metric | Node + React | Rust + React | Rust + WASM |
 | --- | ---: | ---: | ---: |

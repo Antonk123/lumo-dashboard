@@ -25,7 +25,6 @@ FROM rust:1-alpine AS build
 RUN apk add --no-cache musl-dev ca-certificates perl make
 WORKDIR /work
 COPY native native
-COPY rust/src rust/src
 COPY --from=web /work/native/web native/web
 WORKDIR /work/native
 ARG TARGETARCH

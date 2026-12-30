@@ -1,58 +1,12 @@
-// Standalone component test: CHROMIUM=/usr/bin/chromium node test/attention-ui.mjs
+// Browser test: CHROMIUM=/usr/bin/chromium node test/attention-ui.mjs
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { build } from 'vite';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { startServer, rust } from './backend.mjs';
+import { startServer } from './backend.mjs';
 
-const native = process.env.LUMO_NATIVE_UI === '1';
-if (native) assert(rust, 'Set LUMO_RUST_BIN for the native UI');
-
-const root = fileURLToPath(new URL('../', import.meta.url));
-const entry = 'virtual:attention-fixture';
-const bundle = native ? { output: [] } : await build({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  build: { write: false, rollupOptions: { input: entry } },
-  plugins: [{
-    name: 'attention-fixture',
-    resolveId: (id) => id === entry ? join(root, 'attention-fixture.tsx') : undefined,
-    load: (id) => id === join(root, 'attention-fixture.tsx') ? `
-      import React from 'react';
-      import { createRoot } from 'react-dom/client';
-      import '/src/style.css';
-      import '/src/groups.css';
-      const Attention = import.meta.glob('/src/Attention.tsx', { eager: true })['/src/Attention.tsx']?.Attention;
-      function Fixture() {
-        const [active, setActive] = React.useState(true);
-        const [settingsRequest, setRequest] = React.useState(0);
-        const sequence = React.useRef(0);
-        window.activateAttention = setActive;
-        window.leaveSettings = () => setRequest(0);
-        return <><div className="sky" /><main className="wrap">
-          <header><img className="logo" src="/fold-dark.svg" alt="Lumo" />
-            <div className="actions"><button onClick={() => setRequest(++sequence.current)}>Edit from Settings</button><button className="user"><span>AK</span></button></div>
-          </header>
-          {Attention && <Attention active={active} settingsRequest={settingsRequest} />}
-          <div className="clock"><div>18:42</div><p>Sunday, 27 December</p></div>
-        </main></>;
-      }
-      createRoot(document.querySelector('#root')).render(<Fixture />);
-    ` : undefined,
-  }],
-});
-const files = new Map(bundle.output.map((file) => ['/' + file.fileName, file]));
-const stylesheet = bundle.output.filter((file) => file.fileName.endsWith('.css'));
-const script = bundle.output.find((file) => file.isEntry);
-const shell = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Attention fixture</title>
-  ${stylesheet.map((file) => `<link rel="stylesheet" href="/${file.fileName}">`).join('')}
-  <div id="root"></div><script type="module" src="/${script?.fileName}"></script>`;
-const mime = new Map([['css', 'text/css'], ['js', 'text/javascript'], ['svg', 'image/svg+xml'], ['woff2', 'font/woff2'], ['webp', 'image/webp']]);
 const date = new Date('2026-12-27T18:41:00Z').valueOf();
 const checks = [
   { key: 'monitor:home', label: 'Home Assistant', source: 'Uptime Kuma', state: 'ok', summary: 'Monitor responding', at: date, url: null },
@@ -89,19 +43,16 @@ let server, directory;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, timezoneId: 'UTC' });
-  page.setDefaultTimeout(native ? 6000 : 2800);
-  let base = 'http://attention.test';
-  if (native) {
-    directory = await mkdtemp(join(tmpdir(), 'lumo-attention-'));
-    server = await startServer(directory, 'test');
-    base = server.url;
-    const setup = await page.request.post(base + '/api/setup', {
-      headers: { 'x-lumo': '1' },
-      data: { username: 'owner', password: randomBytes(24).toString('hex'),
-        code: (await readFile(join(directory, 'setup-code'), 'utf8')).trim() },
-    });
-    assert.equal(setup.status(), 200);
-  }
+  page.setDefaultTimeout(6000);
+  directory = await mkdtemp(join(tmpdir(), 'lumo-attention-'));
+  server = await startServer(directory, 'test');
+  const base = server.url;
+  const setup = await page.request.post(base + '/api/setup', {
+    headers: { 'x-lumo': '1' },
+    data: { username: 'owner', password: randomBytes(24).toString('hex'),
+      code: (await readFile(join(directory, 'setup-code'), 'utf8')).trim() },
+  });
+  assert.equal(setup.status(), 200);
   const errors = [];
   const writes = [];
   const handoffs = [];
@@ -140,16 +91,7 @@ try {
       job = { id: `test-${handoffs.length}`, key: payload.key, state: 'queued' };
       return route.fulfill({ status: 202, json: { job } });
     }
-    if (native) return route.continue();
-    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: shell });
-    const contentType = mime.get(pathname.split('.').at(-1));
-    const file = files.get(pathname);
-    if (file) return route.fulfill({ contentType, body: file.code ?? Buffer.from(file.source) });
-    if (/^\/[\w.-]+$/.test(pathname) && contentType) {
-      try { return await route.fulfill({ contentType, body: await readFile(join(root, 'public', pathname)) }); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-    }
-    return route.fulfill({ status: 404 });
+    return route.continue();
   });
   const button = (name, within = page) => within.getByRole('button', { name, exact: true });
   const dialog = (name) => page.getByRole('dialog', { name, exact: true });
@@ -303,13 +245,11 @@ try {
     await question.fill(invalid);
     assert.ok(await send.isDisabled(), `Rejected question ${JSON.stringify(invalid)}`);
   }
-  if (native) {
-    await question.evaluate((field) => {
-      field.value = 'hello\ud800world';
-      field.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    assert.ok(await send.isDisabled(), 'an unpaired surrogate must not become a valid question');
-  }
+  await question.evaluate((field) => {
+    field.value = 'hello\ud800world';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.ok(await send.isDisabled(), 'an unpaired surrogate must not become a valid question');
   await question.fill('Try\t\n@different, @diff2 and @staged_ with joiners\u200c\u200d and �.');
   assert.ok(await send.isEnabled(), 'ordinary text, joiners and ASCII directive continuations are allowed');
   const providerNotice = confirm.getByText(/model provider/);
@@ -496,50 +436,7 @@ try {
   assert.equal(await group.count(), 0);
   console.log('PASS: stored Kuma group is removable without affecting its real child check');
 
-  // The React fixture exposes activation and routing hooks. The native client
-  // exercises real Settings navigation and cancellation in settings-ui.mjs.
   assert.deepEqual(errors, []);
-  if (!native) {
-    holdNextGet = new Promise(resolve => { release = resolve; });
-    const firstGet = reload();
-    await page.reload();
-    await firstGet;
-    const settings = button('Edit from Settings');
-    await settings.click();
-    assert.equal(await edit.count(), 0, 'Settings waits for the watchlist to load');
-    release();
-    await visible(edit);
-    assert.ok(await child.isChecked());
-    await page.keyboard.press('Escape');
-    await edit.waitFor({ state: 'hidden' });
-    assert.ok(await settings.evaluate(element => element === document.activeElement));
-
-    await page.evaluate(() => window.activateAttention(false));
-    await strip.waitFor({ state: 'hidden' });
-    const reactivated = page.waitForResponse(response => response.url().endsWith('/api/attention'));
-    await page.evaluate(() => window.activateAttention(true));
-    await (await reactivated).finished();
-    await page.evaluate(() => new Promise(requestAnimationFrame));
-    assert.equal(await edit.count(), 0, 'a consumed Settings request must not reopen on reactivation');
-    await settings.click();
-    await visible(edit);
-    await page.evaluate(() => window.leaveSettings());
-    await edit.waitFor({ state: 'hidden' });
-
-    await page.evaluate(() => window.activateAttention(false));
-    await strip.waitFor({ state: 'hidden' });
-    holdNextGet = new Promise(resolve => { release = resolve; });
-    await settings.click();
-    const pending = reload();
-    await page.evaluate(() => window.activateAttention(true));
-    await pending;
-    await page.evaluate(() => window.leaveSettings());
-    release();
-    await visible(strip.getByText('All selected checks OK', { exact: true }));
-    assert.equal(await edit.count(), 0, 'a canceled Settings request must not open when the pending load finishes');
-    assert.deepEqual(errors, []);
-    console.log('PASS: Settings resumes after load, restores focus, and consumes or cancels requests once');
-  }
 } finally {
   await browser.close();
   await server?.close();
