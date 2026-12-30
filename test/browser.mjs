@@ -263,7 +263,7 @@ try {
   await button('Add Uptime Kuma');
   await button('Configure Uptime Kuma');
   await button('7d');
-  await button('Monitor Photos');
+  await button(native ? 'Monitor TV' : 'Monitor Photos');
   await button('Apply');
   await button('Save widgets');
   await p.locator('[data-disk=Media]').waitFor();
@@ -283,14 +283,19 @@ try {
   await p.getByText('Live usage is unavailable.').waitFor();
   await button('Back');
   await button('Close');
-  await button('Next widgets');
+  if (!native) await button('Next widgets');
   assert.match(await p.locator('[data-widget=plex]').innerText(), /0\s+streams/i);
   assert.match(await p.locator('[data-widget=ha]').innerText(), /4\s+lights/i);
   await shot('live-cards');
   await button('Next widgets');
   assert.match(await p.locator('[data-widget=unifi]').innerText(), /17\s+clients/i);
   assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\.00/);
+  if (native) {
+    await p.locator('[data-widget=uptime] .wd-alert-mark').waitFor({ state: 'visible' });
+    await p.locator('[data-widget=uptime] .wd-chart').waitFor({ state: 'hidden' });
+  }
   await button('View Uptime Kuma');
+  if (native) await p.locator('dialog .wd-summary .wd-chart').waitFor({ state: 'visible' });
   assert.deepEqual(await p.locator('.wd-legend span').allTextContents(), ['Up', 'Failure', 'Unknown or partial', 'No samples']);
   await button('Close');
   await p.reload();

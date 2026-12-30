@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub struct State {
-    page: usize,
+    // Keep an item index so a change in page capacity keeps that item visible.
+    anchor: usize,
     detail: Option<Detail>,
 }
 
@@ -180,6 +181,24 @@ fn base(kind: &str) -> bool {
 
 fn pinned(kind: &str) -> bool {
     matches!(kind, "storage" | "cluster")
+}
+
+fn visible(a: &App, card: &Value) -> bool {
+    a.admin() || base(s(&card["type"]))
+}
+
+fn metric_cards(a: &App) -> impl Iterator<Item = &Value> {
+    arr(&a.data["cards"])
+        .iter()
+        .filter(move |card| visible(a, card) && !pinned(s(&card["type"])))
+}
+
+fn page_capacity(a: &App) -> usize {
+    if a.compact_widgets { 6 } else { 3 }
+}
+
+fn page(anchor: usize, capacity: usize, pages: usize) -> usize {
+    (anchor / capacity).min(pages.saturating_sub(1))
 }
 
 fn telemetry(a: &App) -> &Value {
@@ -788,7 +807,7 @@ fn modal(
     let heading = format!("wd-heading-{id}");
     let drives = card["type"] == "storage";
     html! {
-        dialog class="wd-modal" data-deck-modal aria-labelledby=(heading) {
+        dialog class="wd-modal" data-deck-modal data-deck-kind=(s(&card["type"])) aria-labelledby=(heading) {
             div class="sheet" {
                 div class="wd-head" {
                     @if back {
@@ -835,12 +854,28 @@ fn gear(a: &App, card: &Value, title: &str) -> Markup {
 fn amount(metric: &Metric<'_>) -> Markup {
     html! {
         strong {
-            (metric.value.as_deref().unwrap_or("—"))
+            span class="wd-value" { (metric.value.as_deref().unwrap_or("—")) }
             @if let Some(unit) = metric.unit.filter(|unit| !unit.is_empty() && metric.value.is_some()) {
                 " " em { (unit) }
             }
         }
     }
+}
+
+fn empty_reason<'a>(metric: &'a Metric<'_>) -> Option<&'a str> {
+    metric.empty_hint.as_deref().filter(|_| metric.value.is_none())
+}
+
+fn metric_note<'a>(metric: &'a Metric<'_>) -> &'a str {
+    empty_reason(metric).unwrap_or_else(|| {
+        if metric.value.is_none() && !metric.issue { "No data" } else { &metric.hint }
+    })
+}
+
+fn metric_updated(feed: &Value, kind: &str) -> Option<String> {
+    num(&feed["at"])
+        .filter(|n| !base(kind) && *n != 0.0)
+        .map(|at| format!("Updated {}", time(at, false)))
 }
 
 fn chart(m: &Metric<'_>, id: &str) -> Markup {
@@ -885,24 +920,16 @@ fn monitor_facts(uptime: &Availability<'_>) -> Markup {
 
 fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     let kind = s(&card["type"]);
-    let Some((name, symbol, shortcut)) = metric_info(kind) else {
+    let Some((name, symbol, _)) = metric_info(kind) else {
         return html! {};
     };
     let id = s(&card["id"]);
     let size = s(&card["size"]);
     let title = text_or(&card["name"], name);
     let m = metric(a, card, feed, kind);
-    let empty = m.empty_hint.as_deref().filter(|_| m.value.is_none());
-    let note = empty.unwrap_or_else(|| {
-        if m.value.is_none() && !m.issue {
-            "No data"
-        } else {
-            &m.hint
-        }
-    });
-    let updated = num(&feed["at"])
-        .filter(|n| !base(kind) && *n != 0.0)
-        .map(|at| format!("Updated {}", time(at, false)));
+    let empty = empty_reason(&m);
+    let note = metric_note(&m);
+    let updated = metric_updated(feed, kind);
     let extra = m
         .extra
         .as_deref()
@@ -930,10 +957,12 @@ fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
     let chart_id = format!("wd-chart-{}-{id}", if preview { "preview" } else { "tile" });
     html! {
         div class="wd-tile wd-metric" data-widget=(kind) data-size=(size) data-issue=[m.issue.then_some("true")] {
-            button type="button" class="wd-body" aria-label=(format!("View {title}")) aria-description=(description)
+            button type="button" class="wd-body" id=[(!preview).then(|| format!("wd-open-{id}"))]
+                aria-label=(format!("View {title}")) aria-description=(description) aria-haspopup="dialog"
                 data-act="deck-metric" data-id=(id) {
                 span class="wd-cap" { (icon(symbol)) b { (title) } }
                 (amount(&m))
+                @if m.issue { span class="wd-alert-mark" aria-hidden="true" { "!" } }
                 @if show_note {
                     small class=[empty.map(|_| "wd-empty-reason")] { (note) }
                 }
@@ -941,25 +970,45 @@ fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
                 @if size == "large" { span class="wd-extra" { (extra) } }
             }
             (gear(a, card, title))
-            @if !preview && matches!(&a.deck.detail, Some(Detail::Metric(card_id)) if card_id == id) {
-                @let action = match kind {
-                    "apps" => Some(ModalAction { label: "View apps", name: "deck-navigate", id: kind, icon: None }),
-                    "favorites" => Some(ModalAction { label: "View favorites", name: "deck-navigate", id: kind, icon: None }),
-                    _ => None,
-                };
-                (modal(a, card, title, false, action, saved(a, shortcut), html! {
-                    div class="wd-summary" {
-                        (amount(&m))
-                        p { (note) }
-                        (chart(&m, &format!("wd-chart-modal-{id}")))
-                    }
-                    (facts(&m.rows))
-                    @if let Some(uptime) = &m.uptime { (monitor_facts(uptime)) }
-                    @if let Some(updated) = &updated { small { (updated) } }
-                }))
-            }
         }
     }
+}
+
+fn metric_detail(a: &App, card: &Value, feed: &Value) -> Markup {
+    let kind = s(&card["type"]);
+    let Some((name, _, shortcut)) = metric_info(kind) else {
+        return html! {};
+    };
+    let title = text_or(&card["name"], name);
+    let m = metric(a, card, feed, kind);
+    let action = match kind {
+        "apps" => Some(ModalAction {
+            label: "View apps",
+            name: "deck-navigate",
+            id: kind,
+            icon: None,
+        }),
+        "favorites" => Some(ModalAction {
+            label: "View favorites",
+            name: "deck-navigate",
+            id: kind,
+            icon: None,
+        }),
+        _ => None,
+    };
+    modal(a, card, title, false, action, saved(a, shortcut), html! {
+        div class="wd-summary" {
+            (amount(&m))
+            p { (metric_note(&m)) }
+            @if matches!(kind, "favorites" | "uptime") {
+                @if let Some(extra) = &m.extra { p { (extra) } }
+            }
+            (chart(&m, &format!("wd-chart-modal-{}", s(&card["id"]))))
+        }
+        (facts(&m.rows))
+        @if let Some(uptime) = &m.uptime { (monitor_facts(uptime)) }
+        @if let Some(updated) = metric_updated(feed, kind) { small { (updated) } }
+    })
 }
 
 fn bar(percent: Option<f64>) -> Markup {
@@ -1264,39 +1313,50 @@ fn cluster_detail(
 fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview: bool) -> Markup {
     let (pinned, stats): (Vec<_>, Vec<_>) = cards
         .into_iter()
-        .filter(|card| a.admin() || base(s(&card["type"])))
+        .filter(|card| visible(a, card))
         .partition(|card| pinned(s(&card["type"])));
-    let pages = stats.len().div_ceil(3);
+    let capacity = page_capacity(a);
+    let pages = stats.len().div_ceil(capacity);
     let current = if preview {
         0
     } else {
-        a.deck.page.min(pages.saturating_sub(1))
+        page(a.deck.anchor, capacity, pages)
     };
     let feed = telemetry(a);
+    let detail = match &a.deck.detail {
+        Some(Detail::Metric(id)) if !preview => stats
+            .iter()
+            .copied()
+            .find(|card| card["id"] == id.as_str()),
+        _ => None,
+    };
     html! {
         div class="widget-deck" {
-            @if pages > 1 {
-                div class="wd-pager" {
-                    span aria-live="polite" aria-atomic="true" { (current + 1) " / " (pages) }
-                    button type="button" aria-label="Previous widgets" data-act="deck-prev" { (icon("ChevronLeft")) }
-                    button type="button" aria-label="Next widgets" data-act="deck-next" { (icon("ChevronRight")) }
+            @if !preview {
+                div class="wd-pager" hidden[pages <= 1] {
+                    @if pages > 1 {
+                        span aria-live="polite" aria-atomic="true" { (current + 1) " / " (pages) }
+                        button type="button" aria-label="Previous widgets" data-act="deck-prev" { (icon("ChevronLeft")) }
+                        button type="button" aria-label="Next widgets" data-act="deck-next" { (icon("ChevronRight")) }
+                    }
                 }
             }
             @if pages > 0 {
-                div class="wd-cards" data-deck-swipe[!preview && pages > 1] {
-                    @for card in stats.into_iter().skip(current * 3).take(3) {
+                div class="wd-cards" data-deck-live[!preview] data-deck-swipe[!preview && pages > 1] {
+                    @for card in stats.into_iter().skip(current * capacity).take(capacity) {
                         (metric_tile(a, card, feed, preview))
                     }
                 }
             }
             @if !pinned.is_empty() {
-                div class="wd-pinned" {
+                div class="wd-pinned" data-deck-live[!preview] {
                     @for card in pinned {
                         @if card["type"] == "storage" { (storage_tile(a, card, feed, preview)) }
                         @else { (cluster_tile(a, card, feed, preview)) }
                     }
                 }
             }
+            @if let Some(card) = detail { (metric_detail(a, card, feed)) }
         }
     }
 }
@@ -1315,18 +1375,12 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             if a.deck.detail.is_some() || !a.panel.is_empty() {
                 return Effect::None;
             }
-            let pages = arr(&a.data["cards"])
-                .iter()
-                .filter(|card| {
-                    let kind = s(&card["type"]);
-                    !pinned(kind) && (a.admin() || base(kind))
-                })
-                .count()
-                .div_ceil(3);
+            let capacity = page_capacity(a);
+            let pages = metric_cards(a).count().div_ceil(capacity);
             if pages > 1 {
-                let current = a.deck.page.min(pages - 1);
+                let current = page(a.deck.anchor, capacity, pages);
                 let step = if e.name == "deck-next" { 1 } else { pages - 1 };
-                a.deck.page = (current + step) % pages;
+                a.deck.anchor = ((current + step) % pages) * capacity;
             }
         }
         "deck-close" => a.deck.detail = None,
@@ -1334,7 +1388,13 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             a.deck.detail = None;
             a.show("Widgets", &e.id);
         }
-        "deck-metric" => a.deck.detail = Some(Detail::Metric(e.id.clone())),
+        "deck-metric" => {
+            let index = metric_cards(a).position(|card| card["id"] == e.id.as_str());
+            if let Some(index) = index {
+                a.deck.anchor = index;
+                a.deck.detail = Some(Detail::Metric(e.id.clone()));
+            }
+        }
         "deck-drive" => {
             a.deck.detail = Some(Detail::Drive {
                 card: e.id.clone(),
@@ -1530,6 +1590,53 @@ mod tests {
         );
         handle(&mut a, &open("deck-next"));
         assert!(render(&a).into_string().contains("1 / 2"));
+    }
+
+    #[test]
+    fn compact_deck_pages_by_six_and_keeps_the_open_metric_across_widths() {
+        let mut a = App {
+            user: json!({"role":"admin"}),
+            compact_widgets: true,
+            data: json!({"cards":[
+                {"id":"a","type":"system","size":"small"},
+                {"id":"b","type":"apps","size":"medium"},
+                {"id":"c","type":"favorites","size":"large"},
+                {"id":"d","type":"plex","size":"medium"},
+                {"id":"e","type":"unifi","size":"medium"},
+                {"id":"f","type":"uptime","size":"medium"},
+                {"id":"g","type":"clock","size":"medium"},
+                {"id":"disk","type":"storage","size":"large"},
+                {"id":"cluster","type":"cluster","size":"large"}
+            ]}),
+            ..Default::default()
+        };
+        let event = |name: &str, id: &str| Action {
+            name: name.into(),
+            id: id.into(),
+            ..Default::default()
+        };
+        let count = |markup: &str| markup.matches("class=\"wd-tile wd-metric\"").count();
+        let first = render(&a).into_string();
+        assert_eq!(count(&first), 6);
+        assert!(first.contains("1 / 2") && first.contains("data-deck-swipe"));
+        handle(&mut a, &event("deck-next", ""));
+        let last = render(&a).into_string();
+        assert_eq!(count(&last), 1);
+        assert!(last.contains("2 / 2") && last.contains("wd-open-g"));
+        assert!(last.contains("data-widget=\"storage\"") && last.contains("data-widget=\"cluster\""));
+
+        handle(&mut a, &event("deck-next", ""));
+        handle(&mut a, &event("deck-metric", "e"));
+        a.compact_widgets = false;
+        let desktop = render(&a).into_string();
+        assert_eq!(count(&desktop), 3);
+        assert!(desktop.contains("2 / 3") && desktop.contains("wd-open-e"));
+        assert!(desktop.contains("aria-labelledby=\"wd-heading-e\""));
+        a.compact_widgets = true;
+        let compact = render(&a).into_string();
+        assert!(compact.contains("1 / 2") && compact.contains("aria-labelledby=\"wd-heading-e\""));
+        handle(&mut a, &event("deck-close", ""));
+        assert!(!render(&a).into_string().contains("data-deck-modal"));
     }
 
     #[test]

@@ -102,6 +102,8 @@ before(async () => {
   await studio('Configure Downloads');
   await studio('Small');
   await studio('Apply');
+  await studio('Library');
+  await studio('Add UTC clock');
   await studio('Save widgets');
   await dialog().waitFor({ state: 'hidden' });
 });
@@ -131,18 +133,37 @@ test('Home Assistant identifies a missing selected sensor without losing integra
   await closeDetails();
 });
 
-test('mobile page count stays visible and in Chromium’s accessibility tree after a swipe', async () => {
+test('mobile shows two rows of squares, then a same-size lone widget after a swipe', async () => {
   const cdp = await context.newCDPSession(page);
   const status = page.locator('.wd-pager [aria-live="polite"]');
+  const tiles = page.locator('.wd-cards > .wd-metric');
+  const bounds = () => tiles.evaluateAll(cards => cards.map(card => {
+    const { x, y, width, height } = card.getBoundingClientRect();
+    return { x, y, width, height, hit: card.querySelector('.wd-body').offsetHeight };
+  }));
   try {
     await feed(fresh);
-    for (const viewport of [{ width: 393, height: 852 }, { width: 320, height: 568 }]) {
+    for (const viewport of [{ width: 495, height: 852 }, { width: 393, height: 852 }, { width: 320, height: 568 }]) {
       await page.setViewportSize(viewport);
       await reload('fresh');
       assert.equal(await status.isVisible(), true, `page counter is hidden at ${viewport.width}px`);
       assert.equal(await status.innerText(), '1 / 2');
+      const first = await bounds();
+      assert.equal(first.length, 6);
+      assert.deepEqual(first.slice(0, 3).map(tile => tile.x), first.slice(3).map(tile => tile.x));
+      assert.equal(new Set(first.slice(0, 3).map(tile => tile.y)).size, 1);
+      assert.equal(new Set(first.slice(3).map(tile => tile.y)).size, 1);
+      assert.ok(first[3].y > first[0].y);
+      for (const tile of first) {
+        assert.ok(Math.abs(tile.width - tile.height) < 1, 'each metric tile is square');
+        assert.ok(Math.abs(tile.width - first[0].width) < 1 && tile.hit >= 44);
+      }
+      const { x: gridLeft, width: gridWidth } = await page.locator('.wd-cards').boundingBox();
+      const storage = await widget('storage').boundingBox();
+      assert.equal(storage.x, gridLeft, 'Storage aligns with the grid');
+      assert.equal(storage.width, gridWidth, 'Storage stays full width');
       const { x, y, width, height } = await page.locator('.wd-cards').boundingBox();
-      const touchY = Math.round(y + height / 2);
+      const touchY = Math.round(y + height / 4);
       const touch = (type, fraction) => cdp.send('Input.dispatchTouchEvent', {
         type,
         touchPoints: fraction == null ? [] : [{ x: Math.round(x + width * fraction), y: touchY }],
@@ -151,8 +172,14 @@ test('mobile page count stays visible and in Chromium’s accessibility tree aft
       await touch('touchMove', 0.54);
       await touch('touchMove', 0.25);
       await touch('touchEnd');
-      await widget('ha').waitFor();
+      await widget('clock').waitFor();
       assert.equal(await status.innerText(), '2 / 2');
+      const last = await bounds();
+      assert.equal(last.length, 1);
+      assert.ok(Math.abs(last[0].width - first[0].width) < 1);
+      assert.ok(Math.abs(last[0].height - first[0].height) < 1);
+      assert.equal(last[0].x, first[0].x, 'the last page keeps the same columns');
+      assert.ok(await widget('storage').isVisible());
       const { nodes } = await cdp.send('Accessibility.getFullAXTree');
       const byId = new Map(nodes.map((node) => [node.nodeId, node]));
       assert.ok(nodes.some(({ ignored, properties, childIds }) => {
@@ -177,6 +204,68 @@ test('mobile page count stays visible and in Chromium’s accessibility tree aft
     }
   } finally {
     await cdp.detach();
+    await page.setViewportSize(desktop);
+  }
+});
+
+test('a renamed metric opens from the keyboard and keeps its detail and focus across rotation', async () => {
+  const title = 'Cold room sensor on the far wall';
+  const text = 'Display name';
+  const mobile = { width: 320, height: 640 };
+  let renamed = false;
+  try {
+    await page.setViewportSize(mobile);
+    await feed(fresh);
+    await reload('fresh');
+    await details('Home Assistant', 'ha');
+    await click('Configure', dialog());
+    await dialog().getByLabel(text, { exact: true }).fill(title);
+    await studio('Save changes');
+    await dialog().waitFor({ state: 'hidden' });
+    renamed = true;
+
+    const trigger = button(`View ${title}`, widget('ha'));
+    assert.equal(await trigger.getAttribute('aria-haspopup'), 'dialog');
+    assert.equal(await trigger.evaluate(body => getComputedStyle(body).justifyContent), 'space-evenly');
+    assert.match(await trigger.getAttribute('aria-description'), /0 °C/);
+    assert.equal(await trigger.locator('.wd-value').innerText(), '0');
+    assert.equal(await trigger.locator('em').innerText(), '°C');
+    assert.equal(await trigger.getByText('Cold room', { exact: true }).isVisible(), false);
+    assert.ok(await trigger.evaluate(body => {
+      const area = body.getBoundingClientRect();
+      return [...body.querySelectorAll('.wd-cap, strong')].every(element => {
+        const content = element.getBoundingClientRect();
+        return content.right <= area.right && content.bottom <= area.bottom;
+      });
+    }), 'the value and unit fit with a long title at 320px');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const panel = page.getByRole('dialog', { name: title, exact: true });
+    await panel.waitFor();
+    await panel.getByText('Cold room', { exact: true }).first().waitFor();
+    const openNode = await panel.elementHandle();
+    const close = button('Close', panel);
+    await close.focus();
+
+    for (const [width, count] of [[621, '2 / 3'], [620, '1 / 2'], [621, '2 / 3']]) {
+      await page.setViewportSize({ width, height: 640 });
+      await page.locator('.wd-pager').getByText(count, { exact: true }).waitFor();
+      assert.ok(await panel.evaluate((element, before) => element === before && element.open, openNode));
+      assert.ok(await close.evaluate(element => element === document.activeElement));
+    }
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    assert.ok(await trigger.evaluate(element => element === document.activeElement), 'focus returns to the same widget');
+  } finally {
+    if (renamed) {
+      await page.setViewportSize(mobile);
+      await reload('fresh');
+      await details(title, 'ha');
+      await click('Configure', dialog());
+      await dialog().getByLabel(text, { exact: true }).fill('');
+      await studio('Save changes');
+      await dialog().waitFor({ state: 'hidden' });
+    }
     await page.setViewportSize(desktop);
   }
 });
@@ -235,12 +324,11 @@ test('Downloads distinguishes an unconnected source from stale or missing teleme
     for (const [snapshot, age, state, expected] of cases) {
       await feed(snapshot, age);
       await reload(state);
-      await click('Next widgets');
       if (state === 'fresh') await widget('ha').getByText('0 °C', { exact: true }).waitFor();
       const body = downloads.locator('.wd-body');
       assert.equal(await body.locator('strong').innerText(), '—');
-      assert.deepEqual(await body.locator('small').allInnerTexts(), [expected]);
-      assert.ok(await body.getByText(expected, { exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth));
+      assert.equal(await body.getByText(expected, { exact: true }).isVisible(), false);
+      assert.equal(await body.getAttribute('aria-description'), `No data · ${expected}`);
       const panel = await details('Downloads', 'download');
       assert.equal(await panel.locator('.wd-summary p').innerText(), expected);
       assert.match(await panel.locator('.wd-facts').innerText(), /Download\s+—.*Queued\s+—/s);
@@ -310,7 +398,7 @@ test('all 16 widget types resize in the preview and after saving and reloading',
   await feed(snapshot);
   await reload('fresh');
   await click('Widgets');
-  for (const name of ['Uptime Kuma', 'Plex', 'UniFi', 'Proxmox', 'UTC clock', 'Pi-hole', 'Docker', 'Weather', 'Backups']) {
+  for (const name of ['Uptime Kuma', 'Plex', 'UniFi', 'Proxmox', 'Pi-hole', 'Docker', 'Weather', 'Backups']) {
     await studio('Library');
     await studio('Add ' + name);
   }
@@ -336,8 +424,11 @@ test('all 16 widget types resize in the preview and after saving and reloading',
       assert.equal(box.size, size.toLowerCase(), key);
       assert.equal(box.overflow, false, key + ' ' + size);
       const old = prior.get(key);
+      const compact = typeof surface === 'number' && surface <= 620 && !['storage', 'cluster'].includes(box.type);
+      if (compact) assert.ok(Math.abs(box.width - box.height) <= 1, key + ' is square');
       if (old && old.size !== box.size) {
-        assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);
+        if (compact) assert.deepEqual([box.width, box.height], [old.width, old.height], key);
+        else assert.ok(box.height > old.height, key + ' ' + size + ': ' + old.height + ' -> ' + box.height);
         if (surface === 'preview') assert.ok(box.width > old.width, key);
       }
       prior.set(key, box);
@@ -355,25 +446,13 @@ test('all 16 widget types resize in the preview and after saving and reloading',
     }
     await studio('Save widgets');
     await dialog().waitFor({ state: 'hidden' });
-    await reload('fresh');
-    for (let i = 0; i < 5; i++) {
-      if (i) await click('Next widgets');
-      for (const width of widths) {
-        await page.setViewportSize({ width, height: desktop.height });
+    for (const width of widths) {
+      await page.setViewportSize({ width, height: desktop.height });
+      await reload('fresh');
+      const pages = width <= 620 ? 3 : 5;
+      for (let i = 0; i < pages; i++) {
+        if (i) await click('Next widgets');
         await measure(page.locator('.widget-deck'), width, size);
-        if (i === 0 && width <= 620) {
-          const cards = await page.locator('.wd-cards > .wd-metric').evaluateAll(async tiles => {
-            await document.fonts.ready;
-            return tiles.map(tile => ({
-              type: tile.dataset.widget, top: tile.offsetTop, height: tile.offsetHeight,
-              hit: tile.querySelector('.wd-body').offsetHeight,
-            }));
-          });
-          assert.deepEqual(cards.map(card => card.type).sort(), ['apps', 'favorites', 'system']);
-          assert.equal(new Set(cards.map(card => card.top)).size, 1, 'basic metrics share one row');
-          assert.ok(cards.every(card => card.hit >= 44), 'keep tap targets usable');
-          if (size === 'Small') assert.ok(cards.every(card => card.height <= 72), 'compact summary row');
-        }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
       }
     }

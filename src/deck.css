@@ -30,6 +30,9 @@
   font-size: 13px;
   color: white;
 }
+.wd-pager[hidden] {
+  display: none;
+}
 .clock + .widget-deck .wd-pager {
   position: absolute;
   right: 0;
@@ -87,8 +90,11 @@
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
 }
-.wd-tile {
+.wd-tile,
+.wd-modal {
   --tone: var(--blue);
+}
+.wd-tile {
   position: relative;
   min-width: 0;
   background: linear-gradient(130deg, var(--tint), transparent), var(--panel);
@@ -97,19 +103,19 @@
   box-shadow: 0 6px 24px #070f220b;
   backdrop-filter: blur(20px);
 }
-.wd-tile:is([data-widget='unifi'], [data-widget='download']) {
+:is(.wd-tile, .wd-modal):is([data-widget='unifi'], [data-widget='download'], [data-deck-kind='unifi'], [data-deck-kind='download']) {
   --tone: var(--aqua);
 }
-.wd-tile:is([data-widget='plex'], [data-widget='favorites'], [data-widget='weather']) {
+:is(.wd-tile, .wd-modal):is([data-widget='plex'], [data-widget='favorites'], [data-widget='weather'], [data-deck-kind='plex'], [data-deck-kind='favorites'], [data-deck-kind='weather']) {
   --tone: var(--amber);
 }
-.wd-tile:is([data-widget='system'], [data-widget='uptime'], [data-widget='backup']) {
+:is(.wd-tile, .wd-modal):is([data-widget='system'], [data-widget='uptime'], [data-widget='backup'], [data-deck-kind='system'], [data-deck-kind='uptime'], [data-deck-kind='backup']) {
   --tone: var(--green);
 }
-.wd-tile:is([data-widget='apps'], [data-widget='clock'], [data-widget='wan']) {
+:is(.wd-tile, .wd-modal):is([data-widget='apps'], [data-widget='clock'], [data-widget='wan'], [data-deck-kind='apps'], [data-deck-kind='clock'], [data-deck-kind='wan']) {
   --tone: var(--lilac);
 }
-.wd-tile[data-widget='dns'] {
+:is(.wd-tile, .wd-modal):is([data-widget='dns'], [data-deck-kind='dns']) {
   --tone: var(--alert);
 }
 .wd-tile[data-issue] {
@@ -117,6 +123,9 @@
 }
 .wd-tile[data-issue] .wd-body > small {
   color: var(--alert);
+}
+.wd-alert-mark {
+  display: none;
 }
 .wd-body {
   position: relative;
@@ -175,7 +184,8 @@
   max-width: 100%;
   overflow-wrap: anywhere;
 }
-.wd-tile strong em {
+.wd-tile strong em,
+.wd-modal strong em {
   font:
     450 16px DM,
     sans-serif;
@@ -431,6 +441,7 @@
 }
 .wd-head h2 {
   flex: 1;
+  min-width: 0;
 }
 .wd-content {
   padding: 22px;
@@ -610,38 +621,8 @@
     background: #171c306b;
     border: 0;
   }
-  .wd-cards {
-    flex-wrap: wrap;
-  }
-  .wd-cards > .wd-tile {
-    flex-basis: max(34%, 136px);
-  }
-  .wd-cards > :last-child:nth-child(odd) {
-    flex: none;
+  .wd-cards:not([data-deck-live]) > :only-child {
     width: min(100%, max(210px, var(--span)));
-  }
-  /* The three basic metrics fit in one row. Give richer cards room to wrap. */
-  .wd-cards:has(> [data-widget='apps']):has(> [data-widget='favorites']):has(> [data-widget='system']) {
-    align-items: stretch;
-    --pad: clamp(7px, 2.3vw, 13px);
-
-    /* A long custom name can move a tile to the next line. */
-    & > .wd-tile {
-      flex: 1 1 min-content;
-      min-width: 30%;
-      max-width: 100%;
-      width: auto;
-    }
-    & .wd-cap b,
-    & .wd-body strong {
-      min-width: 0;
-      overflow-wrap: break-word;
-    }
-  }
-  /* Respect different heights when a row mixes widget sizes. */
-  .wd-cards:has(> [data-size='medium'], > [data-size='large']) > [data-size='small'],
-  .wd-cards:has(> [data-size='large']) > [data-size='medium'] {
-    align-self: start;
   }
   .wd-tile[data-size='small'] {
     --height: 64px;
@@ -742,6 +723,77 @@
   }
   .wd-bar {
     height: 5px;
+  }
+  .wd-cards[data-deck-live] {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .wd-pinned[data-deck-live] > .wd-tile {
+    width: 100%;
+  }
+  .wd-cards[data-deck-live] > .wd-tile {
+    width: 100%;
+    aspect-ratio: 1;
+    min-height: 0;
+  }
+  .wd-cards[data-deck-live] .wd-body {
+    justify-content: space-evenly;
+    align-items: center;
+    min-height: 0;
+    padding: clamp(6px, 2vw, 13px);
+    text-align: center;
+  }
+  .wd-cards[data-deck-live] .wd-cap {
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    min-height: 0;
+    font-size: clamp(11px, 2.8vw, 15px);
+    line-height: 1.12;
+  }
+  .wd-cards[data-deck-live] .wd-cap > svg {
+    width: clamp(15px, 5.25vw, 30px);
+    height: clamp(15px, 5.25vw, 30px);
+  }
+  .wd-cards[data-deck-live] .wd-cap > b {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  .wd-cards[data-deck-live] .wd-body > strong {
+    width: 100%;
+    margin: 0;
+    font-size: clamp(17px, 5vw, 28px);
+    line-height: 1.08;
+  }
+  .wd-cards[data-deck-live] strong > :is(.wd-value, em) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .wd-cards[data-deck-live] strong > em {
+    font-size: clamp(10px, 2.55vw, 14px);
+    line-height: 1.15;
+  }
+  .wd-cards[data-deck-live] .wd-alert-mark {
+    position: absolute;
+    inset-block-start: 5px;
+    inset-inline-end: 5px;
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--alert) 14%, var(--panel));
+    color: var(--alert);
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1;
+  }
+  .wd-cards[data-deck-live] .wd-body > :is(small, .wd-extra, .wd-chart) {
+    display: none;
   }
 }
 /* Keep the drive rows stable when only the size setting changes. */
