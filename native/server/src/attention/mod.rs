@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -126,7 +126,7 @@ fn valid_message(message: &str) -> bool {
 
 fn watch_tag(keys: &[&str]) -> String {
     let bytes = serde_json::to_vec(keys).expect("selection serializes");
-    format!("\"{:x}\"", Sha256::digest(bytes))
+    format!("\"{}\"", crate::hex::lower(Sha256::digest(bytes)))
 }
 
 fn context_mac(secret: &[u8; 32], key: &str, context: &str) -> ContextMac {

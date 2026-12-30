@@ -516,7 +516,7 @@ fn project_disks(input: &Value) -> Vec<Value> {
             let id = match disk.get("id") {
                 Some(value) => identifier(value).filter(|&id| id != "local")?.to_owned(),
                 None => {
-                    let digest = format!("{:x}", Sha256::digest(name.as_bytes()));
+                    let digest = crate::hex::lower(Sha256::digest(name.as_bytes()));
                     format!("vol-{}", &digest[..24])
                 }
             };

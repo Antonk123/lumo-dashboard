@@ -2,8 +2,7 @@ use crate::{auth::Auth, server::Failure};
 use axum::body::Bytes;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::sqlite::SqliteTransactionManager;
-use sqlx::{Connection, Executor, Sqlite, SqliteConnection, SqlitePool, TransactionManager};
+use sqlx::{Connection, Executor, Sqlite, SqliteConnection, SqlitePool};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::AsyncFnOnce;
 use std::sync::Arc;
@@ -460,7 +459,7 @@ fn encode(id: i64, doc: &Value) -> ApiResult<Response> {
     hash.update(b",");
     hash.update(&body);
     hash.update(b"]");
-    Ok((body, format!("\"{:x}\"", hash.finalize())))
+    Ok((body, format!("\"{}\"", crate::hex::lower(hash.finalize()))))
 }
 
 const MAX_CACHE_ENTRIES: usize = 256;
@@ -622,7 +621,8 @@ impl Dashboards {
         };
         if tx.commit().await.is_err() {
             // A failed commit consumes the transaction and queues its rollback on this connection.
-            if SqliteTransactionManager::rollback(&mut db).await.is_err() {
+            // The ping runs behind that rollback, so a connection still in a transaction is unusable.
+            if db.ping().await.is_err() || db.is_in_transaction() {
                 let _ = db.close().await;
             }
             return Err(INTERNAL);
