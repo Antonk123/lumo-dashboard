@@ -46,7 +46,7 @@ pub fn go(a: &mut App, page: &str) -> Effect {
         return Effect::None;
     }
     if page != "home" && matches!(a.page.as_str(), "" | "home") {
-        a.deck = Default::default();
+        a.deck.reset_view();
     }
     if page == "settings" || a.page == "settings" {
         crate::attention::cancel_settings(a);

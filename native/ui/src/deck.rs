@@ -2,12 +2,23 @@ use crate::*;
 use maud::{Markup, html};
 use std::collections::HashSet;
 
+mod insights;
+
 pub(super) const PAGE_CAPACITY: usize = 6;
 
 #[derive(Default)]
 pub struct State {
     page: usize,
     detail: Option<Detail>,
+    // Per card and session only: preserve the rollback-compatible dashboard format.
+    resolvers: std::collections::HashMap<String, String>,
+}
+
+impl State {
+    pub(super) fn reset_view(&mut self) {
+        self.page = 0;
+        self.detail = None;
+    }
 }
 
 // Browser delegation uses data-deck-swipe for touch gestures. A data-deck-modal
@@ -571,13 +582,20 @@ fn metric<'a>(a: &'a App, card: &Value, feed: &'a Value, kind: &str) -> Metric<'
             };
             Metric {
                 value: text(&m[key]),
-                unit: Some(key),
+                unit: Some(match (key, num(&m[key]) == Some(1.0)) {
+                    ("plays", true) => "play",
+                    ("streams", true) => "stream",
+                    _ => key,
+                }),
                 history: arr(&hist[key]),
                 hint: if key == "plays" {
                     "Last 24 hours".into()
                 } else {
                     text(&m["plays"])
-                        .map_or_else(|| "Active now".into(), |p| format!("{p} plays · 24h"))
+                        .map_or_else(|| "Active now".into(), |p| {
+                            let unit = if p == "1" { "play" } else { "plays" };
+                            format!("{p} {unit} · 24h")
+                        })
                 },
                 rows: vec![
                     fact("Active streams", &m["streams"]),
@@ -702,13 +720,7 @@ fn metric<'a>(a: &'a App, card: &Value, feed: &'a Value, kind: &str) -> Metric<'
                 ..Metric::default()
             }
         }
-        "dns" => Metric {
-            value: text(&stats["blockedPercent"]),
-            unit: Some("%"),
-            hint: "Queries blocked".into(),
-            rows: vec![row("Blocked", reading(num(&stats["blockedPercent"]), "%"))],
-            ..Metric::default()
-        },
+        "dns" => insights::dns(a, card, feed),
         "containers" => Metric {
             value: text(&stats["running"]),
             unit: Some("running"),
@@ -942,7 +954,11 @@ fn metric_tile(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
         format!("{caption} · {note}")
     };
     let chart_id = format!("wd-chart-{}-{id}", if preview { "preview" } else { "tile" });
-    let graph = chart(&m, &chart_id);
+    let graph = if kind == "plex" && insights::has_art(feed) {
+        insights::covers(feed)
+    } else {
+        chart(&m, &chart_id)
+    };
     html! {
         div class="wd-tile wd-metric" data-widget=(kind) data-issue=[m.issue.then_some("true")] {
             button type="button" class="wd-body" id=[(!preview).then(|| format!("wd-open-{id}"))]
@@ -965,7 +981,6 @@ fn metric_detail(a: &App, card: &Value, feed: &Value) -> Markup {
         return html! {};
     };
     let title = text_or(&card["name"], name);
-    let m = metric(a, card, feed, kind);
     let action = match kind {
         "apps" => Some(ModalAction {
             label: "View apps",
@@ -981,19 +996,28 @@ fn metric_detail(a: &App, card: &Value, feed: &Value) -> Markup {
         }),
         _ => None,
     };
-    modal(a, card, title, false, action, saved(a, shortcut), html! {
+    modal(a, card, title, false, action, saved(a, shortcut), metric_content(a, card, feed, false))
+}
+
+fn metric_content(a: &App, card: &Value, feed: &Value, preview: bool) -> Markup {
+    let kind = s(&card["type"]);
+    let m = metric(a, card, feed, kind);
+    html! {
         div class="wd-summary" {
             (amount(&m))
             p { (metric_note(&m)) }
             @if matches!(kind, "favorites" | "uptime") {
                 @if let Some(extra) = &m.extra { p { (extra) } }
             }
-            (chart(&m, &format!("wd-chart-modal-{}", s(&card["id"]))))
+            @if !matches!(kind, "wan" | "unifi") {
+                (chart(&m, &format!("wd-chart-modal-{}", s(&card["id"]))))
+            }
         }
+        (insights::render(a, card, feed, preview))
         (facts(&m.rows))
         @if let Some(uptime) = &m.uptime { (monitor_facts(uptime)) }
         @if let Some(updated) = metric_updated(feed, kind) { small { (updated) } }
-    })
+    }
 }
 
 fn bar(percent: Option<f64>) -> Markup {
@@ -1100,6 +1124,13 @@ fn storage_detail(card: &Value, disk: Option<&Drive>) -> Markup {
             }
         } @else { p { "Waiting for a fresh reading." } }
         (facts(&rows))
+        @if let Some(d) = disk.filter(|d| d.percent.is_some()) {
+            @if let (Some(free), Some(total)) = (d.free, d.total) {
+                @let margin = free - total * threshold(card) / 100.0;
+                p { (capacity(total - free)) " used · " (capacity(margin.abs()))
+                    (if margin < 0.0 { " below warning threshold" } else { " above warning threshold" }) }
+            }
+        }
         small { "The bar shows free space, not disk health." }
     }
 }
@@ -1272,6 +1303,7 @@ fn cluster_detail(
             span class="wd-badge" data-state=(state(&cluster["quorum"])) { (quorum) }
         }
         p { (summary) " · " (usage.offline) " offline · " (usage.unknown) " unknown" }
+        (insights::loads(usage))
         div {
             div class="wd-node" {
                 span { "Node" }
@@ -1356,6 +1388,35 @@ pub fn preview(a: &App, card: &Value) -> Markup {
     render_deck(a, std::iter::once(card), true)
 }
 
+pub fn preview_detail(a: &App, card: &Value) -> Markup {
+    if !visible(a, card) {
+        return html! {};
+    }
+    let feed = telemetry(a);
+    html! {
+        div class="wd-content" {
+            @match s(&card["type"]) {
+                "storage" => {
+                    @for drive in drive_readings(card, &a.metrics, arr(&feed["disks"]), a.admin()) {
+                        h3 { (&drive.label) }
+                        (storage_detail(card, Some(&drive)))
+                    }
+                },
+                "cluster" => {
+                    @if let Some(c) = cluster(card, feed) {
+                        @let nodes = arr(&c["nodes"]);
+                        @let summary = cluster_summary(nodes);
+                        h3 { (s(&c["name"])) }
+                        p { (summary.online) "/" (nodes.len()) " online · " (guests(&summary)) }
+                        (insights::loads(&summary))
+                    } @else { p { "No cluster data available." } }
+                },
+                _ => (metric_content(a, card, feed, true)),
+            }
+        }
+    }
+}
+
 pub fn handle(a: &mut App, e: &Action) -> Effect {
     match e.name.as_str() {
         "deck-prev" | "deck-next" => {
@@ -1370,6 +1431,17 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             }
         }
         "deck-close" => a.deck.detail = None,
+        "deck-resolver" if a.admin() => {
+            if matches!(&a.deck.detail, Some(Detail::Metric(id)) if id == &e.id)
+                && metric_cards(a).any(|c| c["id"] == e.id && c["type"] == "dns")
+            {
+                if e.extra.is_empty() {
+                    a.deck.resolvers.remove(&e.id);
+                } else if arr(&telemetry(a)["resolvers"]).iter().any(|r| r["id"] == e.extra) {
+                    a.deck.resolvers.insert(e.id.clone(), e.extra.clone());
+                }
+            }
+        }
         "deck-configure" if !a.busy => {
             a.deck.detail = None;
             a.show("Widgets", &e.id);

@@ -58,7 +58,8 @@ section.attention-strip {
   border-radius: 14px;
 }
 
-.attention-strip + .clock { margin-top: 20px; }
+.attention-strip + .clock,
+.attention-host:has(.attention-strip) + .clock { margin-top: 20px; }
 .attention-strip .attention-open {
   flex: 1 1 auto;
   justify-content: flex-start;
