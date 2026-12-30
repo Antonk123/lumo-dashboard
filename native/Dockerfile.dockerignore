@@ -1,0 +1,17 @@
+**
+!native/
+!native/Cargo.toml
+!native/Cargo.lock
+!native/core/**
+!native/server/**
+!native/ui/**
+!native/licenses/**
+!native/build.sh
+!native/index.html
+!rust/
+!rust/src/attention/**
+!rust/src/discovery.rs
+!rust/src/backup.rs
+!rust/src/http.rs
+!public/**
+!src/*.css

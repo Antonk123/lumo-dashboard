@@ -1,14 +1,20 @@
 // Standalone component test: CHROMIUM=/usr/bin/chromium node test/attention-ui.mjs
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { startServer, rust } from './backend.mjs';
+
+const native = process.env.LUMO_NATIVE_UI === '1';
+if (native) assert(rust, 'Set LUMO_RUST_BIN for the native UI');
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const entry = 'virtual:attention-fixture';
-const bundle = await build({
+const bundle = native ? { output: [] } : await build({
   root,
   configFile: false,
   logLevel: 'error',
@@ -45,7 +51,7 @@ const stylesheet = bundle.output.filter((file) => file.fileName.endsWith('.css')
 const script = bundle.output.find((file) => file.isEntry);
 const shell = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Attention fixture</title>
   ${stylesheet.map((file) => `<link rel="stylesheet" href="/${file.fileName}">`).join('')}
-  <div id="root"></div><script type="module" src="/${script.fileName}"></script>`;
+  <div id="root"></div><script type="module" src="/${script?.fileName}"></script>`;
 const mime = new Map([['css', 'text/css'], ['js', 'text/javascript'], ['svg', 'image/svg+xml'], ['woff2', 'font/woff2'], ['webp', 'image/webp']]);
 const date = new Date('2026-12-27T18:41:00Z').valueOf();
 const checks = [
@@ -79,10 +85,23 @@ const view = () => ({
   agentAvailable,
   job,
 });
+let server, directory;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, timezoneId: 'UTC' });
-  page.setDefaultTimeout(2800);
+  page.setDefaultTimeout(native ? 6000 : 2800);
+  let base = 'http://attention.test';
+  if (native) {
+    directory = await mkdtemp(join(tmpdir(), 'lumo-attention-'));
+    server = await startServer(directory, 'test');
+    base = server.url;
+    const setup = await page.request.post(base + '/api/setup', {
+      headers: { 'x-lumo': '1' },
+      data: { username: 'owner', password: randomBytes(24).toString('hex'),
+        code: (await readFile(join(directory, 'setup-code'), 'utf8')).trim() },
+    });
+    assert.equal(setup.status(), 200);
+  }
   const errors = [];
   const writes = [];
   const handoffs = [];
@@ -92,7 +111,7 @@ try {
   await page.clock.install({ time: new Date(date + 120000) });
   await page.route('**/*', async (route) => {
     const { pathname, origin } = new URL(route.request().url());
-    if (origin !== 'http://attention.test') return route.abort();
+    if (origin !== base) return route.abort();
     if (pathname === '/api/attention' && route.request().method() === 'GET') {
       reads++;
       const snapshot = view();
@@ -121,6 +140,7 @@ try {
       job = { id: `test-${handoffs.length}`, key: payload.key, state: 'queued' };
       return route.fulfill({ status: 202, json: { job } });
     }
+    if (native) return route.continue();
     if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: shell });
     const contentType = mime.get(pathname.split('.').at(-1));
     const file = files.get(pathname);
@@ -139,7 +159,7 @@ try {
     if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, name + '.png') });
   };
 
-  await page.goto('http://attention.test/');
+  await page.goto(base + '/');
   const strip = page.getByRole('region', { name: 'Selected service status' });
   await visible(strip.getByText('Needs attention', { exact: true }));
   await visible(strip.getByText('3 issues', { exact: true }));
@@ -462,45 +482,52 @@ try {
   assert.equal(await group.count(), 0);
   console.log('PASS: stored Kuma group is removable without affecting its real child check');
 
-  holdNextGet = new Promise(resolve => { release = resolve; });
-  const firstGet = reload();
-  await page.reload();
-  await firstGet;
-  const settings = button('Edit from Settings');
-  await settings.click();
-  assert.equal(await edit.count(), 0, 'Settings waits for the watchlist to load');
-  release();
-  await visible(edit);
-  assert.ok(await child.isChecked());
-  await page.keyboard.press('Escape');
-  await edit.waitFor({ state: 'hidden' });
-  assert.ok(await settings.evaluate(element => element === document.activeElement));
-
-  await page.evaluate(() => window.activateAttention(false));
-  await strip.waitFor({ state: 'hidden' });
-  const reactivated = page.waitForResponse(response => response.url().endsWith('/api/attention'));
-  await page.evaluate(() => window.activateAttention(true));
-  await (await reactivated).finished();
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  assert.equal(await edit.count(), 0, 'a consumed Settings request must not reopen on reactivation');
-  await settings.click();
-  await visible(edit);
-  await page.evaluate(() => window.leaveSettings());
-  await edit.waitFor({ state: 'hidden' });
-
-  await page.evaluate(() => window.activateAttention(false));
-  await strip.waitFor({ state: 'hidden' });
-  holdNextGet = new Promise(resolve => { release = resolve; });
-  await settings.click();
-  const pending = reload();
-  await page.evaluate(() => window.activateAttention(true));
-  await pending;
-  await page.evaluate(() => window.leaveSettings());
-  release();
-  await visible(strip.getByText('All selected checks OK', { exact: true }));
-  assert.equal(await edit.count(), 0, 'a canceled Settings request must not open when the pending load finishes');
+  // The React fixture exposes activation and routing hooks. The native client
+  // exercises real Settings navigation and cancellation in settings-ui.mjs.
   assert.deepEqual(errors, []);
-  console.log('PASS: Settings resumes after load, restores focus, and consumes or cancels requests once');
+  if (!native) {
+    holdNextGet = new Promise(resolve => { release = resolve; });
+    const firstGet = reload();
+    await page.reload();
+    await firstGet;
+    const settings = button('Edit from Settings');
+    await settings.click();
+    assert.equal(await edit.count(), 0, 'Settings waits for the watchlist to load');
+    release();
+    await visible(edit);
+    assert.ok(await child.isChecked());
+    await page.keyboard.press('Escape');
+    await edit.waitFor({ state: 'hidden' });
+    assert.ok(await settings.evaluate(element => element === document.activeElement));
+
+    await page.evaluate(() => window.activateAttention(false));
+    await strip.waitFor({ state: 'hidden' });
+    const reactivated = page.waitForResponse(response => response.url().endsWith('/api/attention'));
+    await page.evaluate(() => window.activateAttention(true));
+    await (await reactivated).finished();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await edit.count(), 0, 'a consumed Settings request must not reopen on reactivation');
+    await settings.click();
+    await visible(edit);
+    await page.evaluate(() => window.leaveSettings());
+    await edit.waitFor({ state: 'hidden' });
+
+    await page.evaluate(() => window.activateAttention(false));
+    await strip.waitFor({ state: 'hidden' });
+    holdNextGet = new Promise(resolve => { release = resolve; });
+    await settings.click();
+    const pending = reload();
+    await page.evaluate(() => window.activateAttention(true));
+    await pending;
+    await page.evaluate(() => window.leaveSettings());
+    release();
+    await visible(strip.getByText('All selected checks OK', { exact: true }));
+    assert.equal(await edit.count(), 0, 'a canceled Settings request must not open when the pending load finishes');
+    assert.deepEqual(errors, []);
+    console.log('PASS: Settings resumes after load, restores focus, and consumes or cancels requests once');
+  }
 } finally {
   await browser.close();
+  await server?.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
 }

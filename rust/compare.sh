@@ -5,6 +5,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 node_image=${NODE_IMAGE:-lumo:bench-node}
 rust_image=${RUST_IMAGE:-lumo:bench-rust}
+images=("$node_image" "$rust_image")
+if [[ -n ${NATIVE_IMAGE:-} ]]; then images+=("$NATIVE_IMAGE"); fi
 if [[ ${SKIP_BUILD:-0} != 1 ]]; then
   docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$node_image" .
   docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -f rust/Dockerfile -t "$rust_image" .
@@ -14,7 +16,7 @@ cleanup() {
   if [[ -n "$id" ]]; then docker rm -fv "$id" >/dev/null; id=; fi
 }
 trap cleanup EXIT
-for image in "$node_image" "$rust_image"; do
+for image in "${images[@]}"; do
   docker image inspect --format '{{index .RepoTags 0}} {{.Os}}/{{.Architecture}} image_bytes={{.Size}}' "$image"
 done
 measure() {
@@ -38,6 +40,15 @@ measure() {
 }
 for ((round=1; round<=${ROUNDS:-3}; round++)); do
   echo "Round $round"
+  if [[ -n ${NATIVE_IMAGE:-} ]]; then
+    # Cycle the first server and reverse direction every three rounds.
+    names=(node rust native)
+    for ((slot=0; slot<3; slot++)); do
+      index=$(( (round - 1 + ( ((round - 1) / 3) % 2 == 0 ? 1 : 2 ) * slot) % 3 ))
+      measure "${names[$index]}" "${images[$index]}" /app/data
+    done
+    continue
+  fi
   if ((round % 2)); then measure node "$node_image" /app/data; fi
   measure rust "$rust_image" /app/data
   if ((round % 2 == 0)); then measure node "$node_image" /app/data; fi

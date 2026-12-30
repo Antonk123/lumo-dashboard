@@ -96,7 +96,16 @@ for (const [name, first, second] of [['Node → Rust', null, rust], ['Rust → N
     await a.close();
 
     const b = await open(t, dir, second);
-    assert.equal(await (await fetch(b.url)).text(), page);
+    const otherPage = await (await fetch(b.url)).text();
+    if (process.env.LUMO_NATIVE_UI === '1') {
+      // The native executable renders a different shell, with the same persisted metadata.
+      const metadata = html => ['application-name', 'version'].map(name =>
+        html.match(new RegExp('name="' + name + '" content="([^"]*)"'))?.[1]);
+      assert.deepEqual(metadata(otherPage), metadata(page));
+      assert.equal(metadata(page)[0], 'Dashboard &lt;test&gt;');
+      assert.ok(metadata(page)[1]);
+      assert.match(first ? page : otherPage, /_bg\.wasm/);
+    } else assert.equal(otherPage, page);
     assert.deepEqual(await readAll(b, cookie), before);
     const { cookie: fresh } = await b.api('/api/login', null, credentials);
     const updated = await b.api(board, fresh, { ...saved.data, theme: 'light' }, saved.tag);

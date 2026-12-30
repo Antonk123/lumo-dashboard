@@ -1,0 +1,43 @@
+[package]
+name = "lumo-server"
+version = "0.5.0-dev.3"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
+sha2 = "0.10"
+scrypt = "0.11"
+rand = "0.8"
+subtle = "2"
+url = "2"
+fs2 = "0.4"
+include_dir = "0.7"
+brotli = "9"
+http-body-util = "0.1"
+base64 = "0.22"
+chrono = "0.4"
+flate2 = "1"
+hmac = "0.12"
+libc = "0.2"
+regex = "1"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+lumo-core.workspace = true
+lumo-ui = { path = "../ui", features = ["ssr"] }
+sqlx = {version = "0.8.6", default-features = false, features = ["sqlite","runtime-tokio"]}
+reqwest = {version="0.12", default-features = false, features=["rustls-tls","json","cookies"]}
+async-stream = "0.3"
+icu_normalizer = "2"
+
+[[bin]]
+name = "lumo"
+path = "src/main.rs"
+
+[build-dependencies]
+brotli = "9"

@@ -13,7 +13,9 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - The dashboard requests its first metrics and discovery snapshot even when opened in a background tab. Periodic refresh resumes when visible.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
-## Branch experiment
+## Branch experiments
+
+The [native edition](../native/README.md) builds the server and dashboard in Rust. Use `bash native/check.sh` to check the release executable and `bash native/compare.sh` to compare all three builds locally. Use disposable data. Neither experiment changes the published image.
 
 The [Rust backend](../rust/README.md) serves the same React client with Axum, uses the existing SQLite schema and reads and writes Lumo backups. Test the branch with `bash rust/check.sh` and compare the two Docker images with `bash rust/compare.sh`. The published release path still uses Node.
 
