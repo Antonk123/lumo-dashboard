@@ -429,8 +429,9 @@ test('Uptime Kuma trims insignificant zeroes and keeps just-below-full availabil
       ...saved.cards,
     ] });
     for (const [up, down, expected] of [[100, 0, '100 %'], [1999, 1, '99.95 %'], [99999, 1, '<100 %']]) {
+      const interval = { up, down, bars: 'u'.repeat(24) };
       await feed({ ...fresh, monitors: [{ id: 'check', name: 'Check', state: 'up',
-        day: { up, down, bars: 'u'.repeat(24) },
+        day: interval, week: interval,
       }] });
       await reload('fresh');
       const headline = widget('uptime').locator('.wd-body > strong');
