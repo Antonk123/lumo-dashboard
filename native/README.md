@@ -46,6 +46,8 @@ The comparison rebuilds both reference images from Git commit `5747ba6` and the 
 
 ## Three-way comparison
 
+See the [repeat measurement after switching the default build](benchmarks/7599a93/README.md) for updated results. The original measurements below are retained for comparison.
+
 The native image is built from `75ea834`. The two reference images come from `5747ba6` (Node 26 and Rust with the same React client). Docker reports Linux/arm64 for all three. Local image sizes are decimal MB from Docker inspect. The native executable is 15.49 MB including the UI. The benchmark has no explicit container resource limits.
 
 ### Server
