@@ -2,6 +2,9 @@ use crate::*;
 use maud::{Markup, html};
 use std::collections::HashSet;
 
+const DESKTOP_PAGE_CAPACITY: usize = 3;
+const MOBILE_PAGE_CAPACITY: usize = 6;
+
 #[derive(Default)]
 pub struct State {
     // Keep an item index so a change in page capacity keeps that item visible.
@@ -194,7 +197,11 @@ fn metric_cards(a: &App) -> impl Iterator<Item = &Value> {
 }
 
 fn page_capacity(a: &App) -> usize {
-    if a.compact_widgets { 6 } else { 3 }
+    if a.compact_widgets {
+        MOBILE_PAGE_CAPACITY
+    } else {
+        DESKTOP_PAGE_CAPACITY
+    }
 }
 
 fn page(anchor: usize, capacity: usize, pages: usize) -> usize {
@@ -1101,6 +1108,12 @@ fn compact_drive(drive: &Drive) -> Markup {
 }
 
 fn storage_detail(card: &Value, disk: Option<&Drive>) -> Markup {
+    let disk_name = disk.and_then(|drive| {
+        drive
+            .name
+            .as_deref()
+            .filter(|name| !name.is_empty() && *name != drive.label.as_str())
+    });
     let rows = vec![
         row("Free space", disk.map_or("—", |d| d.display.as_str())),
         (
@@ -1112,7 +1125,7 @@ fn storage_detail(card: &Value, disk: Option<&Drive>) -> Markup {
         row("Warning below", format!("{}%", threshold(card))),
     ];
     html! {
-        @if let Some(name) = disk.and_then(|d| d.name.as_deref()).filter(|n| !n.is_empty()) {
+        @if let Some(name) = disk_name {
             h3 { (name) }
         }
         @if let Some(disk) = disk.filter(|d| d.percent.is_some()) {
@@ -1354,7 +1367,7 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
     html! {
         div class="widget-deck" {
             @if !preview {
-                div class="wd-pager" data-mobile-pager[stats.len() > 6] hidden[pages <= 1] {
+                div class="wd-pager" data-mobile-pager[stats.len() > MOBILE_PAGE_CAPACITY] hidden[pages <= 1] {
                     @if pages > 1 {
                         span aria-live="polite" aria-atomic="true" { (current + 1) " / " (pages) }
                         button type="button" aria-label="Previous widgets" data-act="deck-prev" { (icon("ChevronLeft")) }
@@ -1364,7 +1377,7 @@ fn render_deck<'a>(a: &App, cards: impl IntoIterator<Item = &'a Value>, preview:
             }
             @if pages > 0 {
                 div class="wd-cards" data-deck-live[!preview] data-deck-swipe[!preview && pages > 1]
-                    data-mobile-row[!preview && !a.compact_widgets && stats.len() > 3] {
+                    data-mobile-row[!preview && !a.compact_widgets && stats.len() > DESKTOP_PAGE_CAPACITY] {
                     @for card in stats.into_iter().skip(current * capacity).take(capacity) {
                         (metric_tile(a, card, feed, preview))
                     }
@@ -1519,6 +1532,28 @@ mod tests {
         );
         let s = cluster_summary(&arr(&nodes)[..2]);
         assert_eq!((s.vms, s.containers), (Some(4.0), None));
+    }
+
+    #[test]
+    fn storage_detail_only_shows_the_disk_name_below_a_distinct_alias() {
+        let a = App {
+            deck: State {
+                detail: Some(Detail::Drive { card: "storage".into(), drive: "local".into() }),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let render = |drives| {
+            let card = json!({"id":"storage","type":"storage","size":"medium","drives":drives});
+            storage_tile(&a, &card, &Value::Null, false).into_string()
+        };
+        let plain = render(json!([{"id":"local"}]));
+        assert!(plain.contains("<h2 id=\"wd-heading-storage\">Data volume</h2>"));
+        assert!(!plain.contains("<h3>"));
+
+        let aliased = render(json!([{"id":"local","label":"Backups"}]));
+        assert!(aliased.contains("<h2 id=\"wd-heading-storage\">Backups</h2>"));
+        assert!(aliased.contains("<h3>Data volume</h3>"));
     }
 
     #[test]
