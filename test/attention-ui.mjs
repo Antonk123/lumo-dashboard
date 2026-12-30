@@ -1,64 +1,25 @@
-// Standalone component test: CHROMIUM=/usr/bin/chromium node test/attention-ui.mjs
+// Browser test: CHROMIUM=/usr/bin/chromium node test/attention-ui.mjs
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { build } from 'vite';
+import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { startServer } from './backend.mjs';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
-const entry = 'virtual:attention-fixture';
-const bundle = await build({
-  root,
-  configFile: false,
-  logLevel: 'error',
-  build: { write: false, rollupOptions: { input: entry } },
-  plugins: [{
-    name: 'attention-fixture',
-    resolveId: (id) => id === entry ? join(root, 'attention-fixture.tsx') : undefined,
-    load: (id) => id === join(root, 'attention-fixture.tsx') ? `
-      import React from 'react';
-      import { createRoot } from 'react-dom/client';
-      import '/src/style.css';
-      import '/src/groups.css';
-      const Attention = import.meta.glob('/src/Attention.tsx', { eager: true })['/src/Attention.tsx']?.Attention;
-      function Fixture() {
-        const [active, setActive] = React.useState(true);
-        const [settingsRequest, setRequest] = React.useState(0);
-        const sequence = React.useRef(0);
-        window.activateAttention = setActive;
-        window.leaveSettings = () => setRequest(0);
-        return <><div className="sky" /><main className="wrap">
-          <header><img className="logo" src="/fold-dark.svg" alt="Lumo" />
-            <div className="actions"><button onClick={() => setRequest(++sequence.current)}>Edit from Settings</button><button className="user"><span>AK</span></button></div>
-          </header>
-          {Attention && <Attention active={active} settingsRequest={settingsRequest} />}
-          <div className="clock"><div>18:42</div><p>Sunday, 27 December</p></div>
-        </main></>;
-      }
-      createRoot(document.querySelector('#root')).render(<Fixture />);
-    ` : undefined,
-  }],
-});
-const files = new Map(bundle.output.map((file) => ['/' + file.fileName, file]));
-const stylesheet = bundle.output.filter((file) => file.fileName.endsWith('.css'));
-const script = bundle.output.find((file) => file.isEntry);
-const shell = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Attention fixture</title>
-  ${stylesheet.map((file) => `<link rel="stylesheet" href="/${file.fileName}">`).join('')}
-  <div id="root"></div><script type="module" src="/${script.fileName}"></script>`;
-const mime = new Map([['css', 'text/css'], ['js', 'text/javascript'], ['svg', 'image/svg+xml'], ['woff2', 'font/woff2'], ['webp', 'image/webp']]);
 const date = new Date('2026-12-27T18:41:00Z').valueOf();
 const checks = [
   { key: 'monitor:home', label: 'Home Assistant', source: 'Uptime Kuma', state: 'ok', summary: 'Monitor responding', at: date, url: null },
   { key: 'disk:media2', label: 'MEDIA2', source: 'Storage collector', state: 'warning', summary: '7% free · 1.12 TB remaining', at: date, url: null },
   { key: 'monitor:plex', label: 'Plex · Main', source: 'Uptime Kuma', state: 'down', summary: 'Monitor did not get a response', at: date, url: 'https://kuma.example.test/status' },
   { key: 'backup', label: 'Nightly backups', source: 'Proxmox Backup Server', state: 'warning', summary: '1 recent backup job failed', at: date - 60000, url: null },
-  { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', summary: 'No data yet', at: null, url: 'javascript:alert(1)' },
+  { key: 'monitor:lab', label: 'Jellyfin · Lab', source: 'Uptime Kuma', state: 'unknown', missing: true, summary: 'No reading in the current snapshot', at: null, url: 'javascript:alert(1)' },
 ];
 const alertContext = {
   'monitor:plex': 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Down\nError: HTTP 503',
   'disk:media2': 'Alert: MEDIA2\nSource: Storage collector\nStatus: Warning\nFree space: 7%',
 };
+checks[2].observedAt = date - 60000;
 checks[2].diagnostic = { kind: 'http_status', status: 503 };
 let selected = checks.slice(0, 4).map(({ key }) => key);
 let agentAvailable = true;
@@ -68,29 +29,40 @@ const previewTag = (key, context) => JSON.stringify([key, context]); // Opaque t
 const contextFor = check => alertContext[check.key] ?? `Alert: ${check.label}\nStatus: ${check.state}`;
 const view = () => ({
   selected,
+  snapshotAt: date,
   maxChecks: 24,
   available: checks.filter(item => !item.retainOnly || selected.includes(item.key))
-    .map(({ key, label, source, retainOnly }) => ({ key, label, source, retainOnly })),
+    .map(({ key, label, source, retainOnly, missing }) => ({ key, label, source, retainOnly, missing })),
   checks: checks.filter(({ key }) => selected.includes(key)).map(check => ({
     ...check, shareContext: contextFor(check), contextTag: previewTag(check.key, contextFor(check)),
   })),
   agentAvailable,
   job,
 });
+let server, directory;
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 393, height: 852 }, timezoneId: 'UTC' });
-  page.setDefaultTimeout(2800);
+  page.setDefaultTimeout(6000);
+  directory = await mkdtemp(join(tmpdir(), 'lumo-attention-'));
+  server = await startServer(directory, 'test');
+  const base = server.url;
+  const setup = await page.request.post(base + '/api/setup', {
+    headers: { 'x-lumo': '1' },
+    data: { username: 'owner', password: randomBytes(24).toString('hex'),
+      code: (await readFile(join(directory, 'setup-code'), 'utf8')).trim() },
+  });
+  assert.equal(setup.status(), 200);
   const errors = [];
   const writes = [];
   const handoffs = [];
   let reads = 0;
   let holdNextGet;
   page.on('pageerror', (error) => errors.push(error.message));
-  await page.clock.install();
+  await page.clock.install({ time: new Date(date + 120000) });
   await page.route('**/*', async (route) => {
     const { pathname, origin } = new URL(route.request().url());
-    if (origin !== 'http://attention.test') return route.abort();
+    if (origin !== base) return route.abort();
     if (pathname === '/api/attention' && route.request().method() === 'GET') {
       reads++;
       const snapshot = view();
@@ -119,15 +91,7 @@ try {
       job = { id: `test-${handoffs.length}`, key: payload.key, state: 'queued' };
       return route.fulfill({ status: 202, json: { job } });
     }
-    if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: shell });
-    const contentType = mime.get(pathname.split('.').at(-1));
-    const file = files.get(pathname);
-    if (file) return route.fulfill({ contentType, body: file.code ?? Buffer.from(file.source) });
-    if (/^\/[\w.-]+$/.test(pathname) && contentType) {
-      try { return await route.fulfill({ contentType, body: await readFile(join(root, 'public', pathname)) }); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
-    }
-    return route.fulfill({ status: 404 });
+    return route.continue();
   });
   const button = (name, within = page) => within.getByRole('button', { name, exact: true });
   const dialog = (name) => page.getByRole('dialog', { name, exact: true });
@@ -137,7 +101,7 @@ try {
     if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, name + '.png') });
   };
 
-  await page.goto('http://attention.test/');
+  await page.goto(base + '/');
   const strip = page.getByRole('region', { name: 'Selected service status' });
   await visible(strip.getByText('Needs attention', { exact: true }));
   await visible(strip.getByText('3 issues', { exact: true }));
@@ -146,7 +110,7 @@ try {
   await button('Open watchlist', strip).focus();
   await page.keyboard.press('Enter');
   const watch = dialog('Watchlist');
-  await visible(watch.getByText('Uptime Kuma · 18:41').first());
+  await visible(watch.getByText('Uptime Kuma · Snapshot 2 min ago').first());
   assert.deepEqual(await watch.getByRole('button', { name: /^Inspect / }).evaluateAll((buttons) => buttons.map((item) => item.getAttribute('aria-label'))), [
     'Inspect Plex · Main', 'Inspect MEDIA2', 'Inspect Nightly backups', 'Inspect Home Assistant',
   ]);
@@ -155,6 +119,9 @@ try {
   await button('Inspect Plex · Main', watch).click();
   const detail = dialog('Plex · Main');
   await visible(detail.getByText('Snapshot time', { exact: true }));
+  assert.deepEqual(await detail.locator('time').evaluateAll(nodes => nodes.map(el => el.dateTime)),
+    [new Date(date - 60000).toISOString(), new Date(date).toISOString()]);
+  await visible(detail.getByText(/3 min ago · 27 Dec/));
   assert.equal(await detail.getByRole('link', { name: 'Open Uptime Kuma' }).getAttribute('href'), checks[2].url);
   await page.keyboard.press('Escape');
   await detail.waitFor({ state: 'hidden' });
@@ -191,13 +158,17 @@ try {
   assert.equal(await watch.getByText('5 selected checks', { exact: true }).count(), 1, 'a stale GET must not replace the PUT response');
   await button('Inspect Jellyfin · Lab', watch).click();
   const noData = dialog('Jellyfin · Lab');
-  await visible(noData.getByText('No sample yet', { exact: true }));
+  await visible(noData.getByText('No current reading', { exact: true }));
+  await visible(noData.getByText(/If the monitor was removed/));
+  await visible(noData.getByText(/2 min ago · 27 Dec/));
+  assert.equal(await noData.getByText('Down', { exact: true }).count(), 0);
   assert.equal(await noData.getByRole('link').count(), 0);
   assert.deepEqual(errors, []);
   console.log('PASS: editor cancel/save, preserve draft during refresh, discard stale GET, reject unsafe source link');
 
-  await button('Back to watchlist', noData).click();
-  await button('Edit watchlist', watch).click();
+  await button('Edit watchlist', noData).click();
+  await visible(edit.getByText('Uptime Kuma · missing from snapshot'));
+  assert.ok(await lab.isChecked());
   const startingTag = tag();
   const home = edit.getByRole('checkbox', { name: /Home Assistant/ });
   await lab.uncheck();
@@ -261,14 +232,26 @@ try {
   await question.fill('å'.repeat(301));
   assert.ok(await send.isDisabled(), 'Unicode byte limit must match the transport');
   const bytesLeft = 600 - Buffer.byteLength(alertContext['monitor:plex'] + '\n\nQuestion:\n');
-  await question.fill('a'.repeat(bytesLeft));
+  const atLimit = '🔧'.repeat(Math.floor(bytesLeft / 4)) + 'a'.repeat(bytesLeft % 4);
+  await question.fill(atLimit);
   assert.ok(await send.isEnabled(), 'exactly 600 bytes with the attached alert can be sent');
-  await question.fill('a'.repeat(bytesLeft + 1));
+  await question.fill(atLimit + 'a');
   assert.ok(await send.isDisabled(), 'attached context counts toward the limit');
-  for (const invalid of ['  /help', `Explain ${String.fromCharCode(64)}file:example.txt`, '\u200d', 'hello\u202eworld']) {
+  for (const invalid of [
+    '\u00a0/help', '@file:example.txt', '@folder:example', '@git:HEAD', '@url:https://example.test/',
+    '@diff!', '@stagedé', '\u200c\u200d', 'hello\u0085world', 'hello\u2028world',
+    'hello\u202eworld', 'hello\u{e0001}world',
+  ]) {
     await question.fill(invalid);
-    assert.ok(await send.isDisabled(), 'file references, commands and invisible-only text must not be sent');
+    assert.ok(await send.isDisabled(), `Rejected question ${JSON.stringify(invalid)}`);
   }
+  await question.evaluate((field) => {
+    field.value = 'hello\ud800world';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  assert.ok(await send.isDisabled(), 'an unpaired surrogate must not become a valid question');
+  await question.fill('Try\t\n@different, @diff2 and @staged_ with joiners\u200c\u200d and �.');
+  assert.ok(await send.isEnabled(), 'ordinary text, joiners and ASCII directive continuations are allowed');
   const providerNotice = confirm.getByText(/model provider/);
   await question.fill('Is my backup okay?');
   await visible(providerNotice);
@@ -295,8 +278,10 @@ try {
   };
   // HTML in a reply must stay text, not markup or a link.
   const answer = '<strong>Check the monitor history.</strong>\nhttps://not-a-link.example.test/';
-  await refresh(() => { job = { ...job, state: 'completed', answer }; });
-  await visible(detail.getByText('Hermes analysis completed', { exact: true }));
+  await refresh(() => { job = { ...job, state: 'completed', queuedAt: date - 3600000, answer }; });
+  await visible(detail.getByText('Previous Hermes analysis', { exact: true }));
+  await visible(detail.getByText(/Requested 1 hr ago/));
+  await visible(detail.getByText(/does not confirm current status/));
   const plain = detail.getByText(answer, { exact: true });
   assert.equal(await plain.textContent(), answer);
   assert.equal(await plain.locator('a, strong').count(), 0);
@@ -330,7 +315,7 @@ try {
 
   await refresh(() => {
     selected = selected.filter(key => key !== checks[2].key);
-    job = { ...job, state: 'completed', answer };
+    job = { ...job, state: 'completed', queuedAt: date - 3600000, answer };
   });
   await button('View Hermes request', watch).click();
   const result = dialog('Hermes request');
@@ -369,13 +354,14 @@ try {
     stale.label = 'An unusually long monitor label that must wrap nicely in the sheet';
     stale.summary = 'No fresh discovery snapshot';
     delete stale.diagnostic;
+    delete stale.observedAt;
     alertContext[stale.key] = 'Alert: Plex · Main\nSource: Uptime Kuma\nStatus: Reading is not fresh';
   });
   const unconfirmed = strip.getByText('Status unconfirmed', { exact: true });
   await visible(unconfirmed);
   assert.ok(await unconfirmed.evaluate((element) => element.scrollWidth <= element.clientWidth), 'narrow strip should not clip the headline');
   await button('Open watchlist', strip).click();
-  await visible(watch.getByText('Uptime Kuma · Last sample 18:41'));
+  await visible(button(`Inspect ${stale.label}`, watch).getByText(/Uptime Kuma · Snapshot/));
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
   const row = button(`Inspect ${stale.label}`, watch);
   await visible(row.getByText('Stale data', { exact: true }).last());
@@ -450,45 +436,9 @@ try {
   assert.equal(await group.count(), 0);
   console.log('PASS: stored Kuma group is removable without affecting its real child check');
 
-  holdNextGet = new Promise(resolve => { release = resolve; });
-  const firstGet = reload();
-  await page.reload();
-  await firstGet;
-  const settings = button('Edit from Settings');
-  await settings.click();
-  assert.equal(await edit.count(), 0, 'Settings waits for the watchlist to load');
-  release();
-  await visible(edit);
-  assert.ok(await child.isChecked());
-  await page.keyboard.press('Escape');
-  await edit.waitFor({ state: 'hidden' });
-  assert.ok(await settings.evaluate(element => element === document.activeElement));
-
-  await page.evaluate(() => window.activateAttention(false));
-  await strip.waitFor({ state: 'hidden' });
-  const reactivated = page.waitForResponse(response => response.url().endsWith('/api/attention'));
-  await page.evaluate(() => window.activateAttention(true));
-  await (await reactivated).finished();
-  await page.evaluate(() => new Promise(requestAnimationFrame));
-  assert.equal(await edit.count(), 0, 'a consumed Settings request must not reopen on reactivation');
-  await settings.click();
-  await visible(edit);
-  await page.evaluate(() => window.leaveSettings());
-  await edit.waitFor({ state: 'hidden' });
-
-  await page.evaluate(() => window.activateAttention(false));
-  await strip.waitFor({ state: 'hidden' });
-  holdNextGet = new Promise(resolve => { release = resolve; });
-  await settings.click();
-  const pending = reload();
-  await page.evaluate(() => window.activateAttention(true));
-  await pending;
-  await page.evaluate(() => window.leaveSettings());
-  release();
-  await visible(strip.getByText('All selected checks OK', { exact: true }));
-  assert.equal(await edit.count(), 0, 'a canceled Settings request must not open when the pending load finishes');
   assert.deepEqual(errors, []);
-  console.log('PASS: Settings resumes after load, restores focus, and consumes or cancels requests once');
 } finally {
   await browser.close();
+  await server?.close();
+  if (directory) await rm(directory, { recursive: true, force: true });
 }

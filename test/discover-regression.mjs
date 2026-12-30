@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { chromium } from 'playwright';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 const service = (name, host, source, category = 'Tools') => ({
   name,
@@ -27,28 +26,33 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function fixture(t, apps = [plex, queue], { clock = false } = {}) {
+async function fixture(t, apps = [plex, queue], { clock = false, sse = false } = {}) {
   const data = await mkdtemp(join(tmpdir(), 'lumo-discover-regression-'));
   let server, context;
   t.after(async () => {
     try {
       await context?.close();
-      if (server?.listening) await new Promise((resolve) => server.close(resolve));
+      await server?.close();
     } finally {
       await rm(data, { recursive: true, force: true });
     }
   });
-  const feed = (apps) =>
-    writeFile(join(data, 'discovery.json'), JSON.stringify({ version: 1, at: Date.now(), apps }));
+  const feed = async (apps) => {
+    const next = join(data, 'discovery.next.json');
+    await writeFile(next, JSON.stringify({ version: 1, at: Date.now(), apps }));
+    await rename(next, join(data, 'discovery.json'));
+  };
   await feed(apps);
-  server = await createApp(data, 'd'.repeat(40));
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  server = await startServer(data, 'd'.repeat(40));
+  const origin = server.url;
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
-  await context.route('**/*', (route) =>
-    new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
-  );
+  await context.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    // Let each manual or poll test control when discovery requests start.
+    if (!sse && url.pathname === '/api/events') return route.fulfill({ status: 204 });
+    return route.continue();
+  });
   const page = await context.newPage();
   if (clock) await page.clock.install();
   page.setDefaultTimeout(4500);
@@ -79,7 +83,14 @@ async function fixture(t, apps = [plex, queue], { clock = false } = {}) {
   await page.getByLabel('Setup code').fill((await readFile(join(data, 'setup-code'), 'utf8')).trim());
   await page.getByLabel('Username').fill('discovery-admin');
   await page.getByLabel('Password').fill('disposable-discovery-fixture');
-  await page.getByRole('button', { name: 'Create account', exact: true }).click();
+  const [stream] = await Promise.all([
+    sse ? page.waitForResponse(origin + '/api/events') : null,
+    page.getByRole('button', { name: 'Create account', exact: true }).click(),
+  ]);
+  if (stream) {
+    assert.equal(stream.status(), 200);
+    assert.match(stream.headers()['content-type'], /^text\/event-stream(?:;|$)/);
+  }
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
   await row(apps[0].name).waitFor();
   t.after(() => assert.deepEqual(errors, [], 'uncaught browser errors'));
@@ -116,6 +127,36 @@ async function holdDiscovery(page) {
     },
   };
 }
+
+test('import explains identical names and distinguishes an already imported file', async (t) => {
+  const f = await fixture(t);
+  await f.button('Filter: NPM').click();
+  assert.equal(await f.row(queue.name).count(), 0);
+  const upload = async (hosts) => {
+    await f.button('Import Homepage').click();
+    await f.page.getByLabel('Homepage file').setInputFiles({
+      name: 'services.yaml',
+      mimeType: 'application/yaml',
+      buffer: Buffer.from('- Tools:\n' + hosts.map((host) =>
+        `    - Service:\n        href: https://${host}.example.test/\n`
+      ).join('')),
+    });
+  };
+  await upload(['east', 'west']);
+  const rows = f.row('Service');
+  await rows.nth(1).waitFor();
+  assert.match(await f.modal.getByRole('status').innerText(), /2 new links/);
+  for (const [i, host] of ['east', 'west'].entries()) {
+    assert.ok((await rows.nth(i).getAttribute('aria-description')).includes(`https://${host}.example.test/`));
+  }
+  await rows.nth(1).click();
+  await f.apply(1);
+  assert.equal((await f.readApps())[0].url, 'https://west.example.test/');
+  await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await upload(['west']);
+  await f.modal.getByText('All importable links are already on your dashboard.').waitFor();
+  assert.equal(await rows.count(), 0);
+});
 
 test('switching from Suggested to an empty import tab cannot write a hidden shortcut', async (t) => {
   const f = await fixture(t);
@@ -194,6 +235,24 @@ test('refresh falls back to All if the active source no longer exists', async (t
   await f.row(portal.name).click();
   await f.apply(1);
   assert.deepEqual(await f.readApps(), [shortcut(portal)]);
+});
+
+test('a live discovery update retires a removed choice and keeps an unchanged selection', {
+  timeout: 20_000,
+}, async (t) => {
+  const f = await fixture(t, undefined, { sse: true });
+  await f.row(plex.name).click();
+  await f.row(queue.name).click();
+  assert.equal(await f.add(2).isEnabled(), true);
+
+  await f.feed([plex, portal]);
+  await f.row(portal.name).waitFor({ timeout: 8_000 });
+  await f.row(queue.name).waitFor({ state: 'hidden' });
+  assert.equal(await pressed(f.row(plex.name)), 'true');
+  assert.equal(await pressed(f.row(portal.name)), 'false');
+  assert.equal(await f.add(1).isEnabled(), true);
+  assert.deepEqual(f.writes, [], 'a live update must not save any suggestions');
+  assert.deepEqual(await f.readApps(), []);
 });
 
 test('a discarded manual response cannot unlock Add while a newer background poll is pending', { timeout: 20_000 }, async (t) => {

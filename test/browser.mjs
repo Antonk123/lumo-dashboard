@@ -3,15 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 // A fresh local test installation only. No human credentials or live URLs.
 const data = await mkdtemp(join(tmpdir(), 'lumo-browser-'));
-const server = await createApp(data, 'e'.repeat(40));
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
+const server = await startServer(data, 'e'.repeat(40));
 let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined });
@@ -20,7 +17,7 @@ try {
   p.setDefaultTimeout(4500);
   const errors = [];
   p.on('pageerror', (e) => errors.push(e.name));
-  const home = `http://127.0.0.1:${server.address().port}/`;
+  const home = `${server.url}/`;
   const shot = async (name) => {
     await p.evaluate(() => document.fonts.ready);
     if (process.env.SHOTS) await p.screenshot({ path: join(process.env.SHOTS, name + '.png') });
@@ -37,21 +34,40 @@ try {
   await button('Create account');
   await p.getByText('Add your first app', { exact: true }).waitFor();
   await shot('empty');
+  const hostname = 'xn--bcher-kva.example.test';
+  const photosUrl = `https://${hostname}:8443/album/%C3%A5%20b?x=%E2%9C%93&y=%2F#%C3%A9`;
+  const photosLink = `a[href="${photosUrl}"]`;
+  const appSaves = [];
+  const recordAppSave = (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dashboard') {
+      appSaves.push(request.postDataJSON());
+    }
+  };
+  p.on('request', recordAppSave);
   await button('Add app');
   await fill('App name', 'Photos');
-  await fill('URL', 'https://photos.example.test/');
   await fill('Category', 'Home');
   await fill('Description', 'Our albums');
+  for (const bad of ['javascript:void(0)', 'https://user:password@example.test/']) {
+    await fill('URL', bad);
+    await button('Save app');
+    await p.getByText('Use a name, category and an HTTP or HTTPS address without credentials.').waitFor();
+  }
+  await fill('URL', 'HTTPS://Bücher.example.test:8443/album/å%20b?x=✓&y=%2F#é');
   await button('Save app');
-  await p.locator('a[href="https://photos.example.test/"]').first().waitFor();
+  await p.locator(photosLink).first().waitFor();
+  p.off('request', recordAppSave);
+  assert.equal(appSaves.length, 1, 'invalid shortcuts must be rejected before the API');
+  assert.equal(appSaves[0].apps[0].url, photosUrl, 'save the canonical address');
   await button('Favorite Photos');
   await p.locator('.dock a').waitFor();
   await button('New group');
   await fill('Group name', 'Library');
+  await p.getByRole('button', { name: 'Include Photos' }).getByText(hostname, { exact: true }).waitFor();
   await button('Include Photos');
   await button('Save group');
   await button('Open group Library');
-  await p.locator('dialog a[href="https://photos.example.test/"]').waitFor();
+  await p.locator(`dialog ${photosLink}`).waitFor();
   await button('Close');
   assert.equal(await p.locator('.dock a').count(), 1);
   await p.reload();
@@ -64,6 +80,10 @@ try {
   await p.keyboard.press('Control+k');
   await fill('Search apps', 'albums');
   await p.locator('dialog a').waitFor();
+  await fill('Search apps', `${hostname.toUpperCase()} albums`);
+  await p.locator(`dialog ${photosLink}`).waitFor();
+  await fill('Search apps', `${hostname}:8443`);
+  await p.getByText('No matching apps.', { exact: true }).waitFor();
   await p.keyboard.press('Escape');
   // A background-opened document must still perform its first refresh.
   const hidden = await context.newPage();
@@ -84,11 +104,9 @@ try {
   await button('Save widgets');
   await p
     .locator('[data-widget=storage]')
-    .getByText(/free of/)
+    .getByText(/\b(?:free|Low space)$/)
     .waitFor();
-  await button('Next widgets');
   await p.locator('[data-widget=clock]').waitFor();
-  await button('Previous widgets');
   await p.reload();
   await p.locator('.dock a').waitFor();
   await p.locator('[data-widget=storage]').waitFor();
@@ -232,7 +250,7 @@ try {
   await button('Add Uptime Kuma');
   await button('Configure Uptime Kuma');
   await button('7d');
-  await button('Monitor Photos');
+  await button('Monitor TV');
   await button('Apply');
   await button('Save widgets');
   await p.locator('[data-disk=Media]').waitFor();
@@ -252,16 +270,22 @@ try {
   await p.getByText('Live usage is unavailable.').waitFor();
   await button('Back');
   await button('Close');
-  await button('Next widgets');
   assert.match(await p.locator('[data-widget=plex]').innerText(), /0\s+streams/i);
   assert.match(await p.locator('[data-widget=ha]').innerText(), /4\s+lights/i);
   await shot('live-cards');
   await button('Next widgets');
   assert.match(await p.locator('[data-widget=unifi]').innerText(), /17\s+clients/i);
-  assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\.00/);
+  assert.match(await p.locator('[data-widget=uptime]').innerText(), /99\s+%/);
+  await p.locator('[data-widget=uptime] .wd-alert-mark').waitFor({ state: 'visible' });
+  await p.locator('[data-widget=uptime] .wd-chart').waitFor({ state: 'hidden' });
+  await button('View Uptime Kuma');
+  await p.locator('dialog .wd-summary .wd-chart').waitFor({ state: 'visible' });
+  assert.deepEqual(await p.locator('.wd-legend span').allTextContents(), ['Up', 'Failure', 'Unknown or partial', 'No samples']);
+  await button('Close');
   await p.reload();
   await p.locator('article [data-brand=plex]').waitFor();
-  await p.locator('[data-widget=storage]').getByText('Vault').waitFor();
+  await p.locator('article .app-status').filter({ hasText: 'Responding' }).waitFor();
+  await p.locator('[data-widget=storage]').getByText('Vault', { exact: true }).filter({ visible: true }).waitFor();
   assert.equal(await p.locator('[data-disk="Data volume"]').count(), 0);
   await p.locator('[data-widget=cluster]').getByText('4/5 online').waitFor();
   const saved = await p.evaluate(() => fetch('/api/dashboard').then((r) => r.json()));
@@ -287,6 +311,73 @@ try {
   await p.getByLabel('App name').fill('Sonarr');
   await p.locator('.brand-search [data-brand=sonarr]').waitFor();
   await button('Close');
+  // Populate a long catalogue on this disposable profile to exercise real scrolling and saves.
+  const longName = 'Photo archive for the whole extended family';
+  assert.equal(await p.evaluate(async (name) => {
+    const url = '/api/dashboard?layout=3';
+    const current = await fetch(url);
+    const dashboard = await current.json();
+    dashboard.apps = Array.from({ length: 30 }, (_, i) => ({
+      id: 'item-' + i, name: i === 0 ? name : 'Service ' + i,
+      url: 'https://item-' + i + '.example.test', icon: 'photos', description: '', category: 'Media',
+    }));
+    dashboard.favorites = ['item-0', 'item-3'];
+    return (await fetch(url, {
+      method: 'PUT', body: JSON.stringify(dashboard),
+      headers: { 'Content-Type': 'application/json', 'X-Lumo': '1', 'If-Match': current.headers.get('etag') },
+    })).status;
+  }, longName), 200);
+  await p.reload();
+  const results = p.locator('.sheet-results');
+  for (const width of [1280, 320]) {
+    await p.setViewportSize({ width, height: 620 });
+    await p.locator('.dock').getByText(longName).waitFor();
+    if (width === 320) {
+      await button('Account');
+      await button('Dark');
+      await p.locator('html[data-theme=dark]').waitFor();
+      await p.keyboard.press('Escape');
+    }
+    assert.ok(await p.locator('.dock a > span:last-child, article b').evaluateAll(nodes =>
+      nodes.every(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)));
+    await p.keyboard.press('Control+k');
+    const search = p.getByLabel('Search apps', { exact: true });
+    const top = (await search.boundingBox()).y;
+    for (const query of ['Service 29', 'not found', '']) {
+      await search.fill(query);
+      assert.equal((await search.boundingBox()).y, top);
+    }
+    await p.keyboard.press('Escape');
+    await button('Edit');
+    const input = p.getByLabel('Search favorites and apps');
+    const anchor = (await input.boundingBox()).y;
+    assert.ok(await results.evaluate(el => el.scrollWidth <= el.clientWidth), 'move buttons fit without horizontal scrolling');
+    assert.ok(await results.locator('.bare').evaluateAll(nodes => nodes.every(el =>
+      el.offsetWidth >= 44 && el.offsetHeight >= 44)));
+    await results.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    assert.ok(await results.evaluate(el => el.scrollTop > 0));
+    assert.equal((await input.boundingBox()).y, anchor);
+    assert.ok((await results.boundingBox()).y >= anchor + (await input.boundingBox()).height);
+    await input.fill('Service 29');
+    assert.equal(await results.locator('.result').count(), 1);
+    await results.locator('.result').click();
+    await p.getByText('3 of 8 pinned', { exact: false }).waitFor();
+    await input.clear();
+    await button('Move Service 29 up');
+    await results.locator('.favorite-row:nth-child(2)').getByText('Service 29', { exact: true }).waitFor();
+    const pin = results.locator('.result[aria-pressed=true]').first();
+    await pin.hover();
+    await pin.evaluate(el => Promise.all(el.getAnimations().map(anim => anim.finished)));
+    assert.deepEqual(await pin.evaluate(el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]),
+      [width === 320 ? 'rgb(195, 227, 255)' : 'rgb(173, 216, 255)', 'rgb(21, 39, 66)']);
+    await shot('favorites-' + width);
+    await button('Close');
+    await p.reload();
+    await p.locator('.dock a:nth-child(3)').waitFor();
+    assert.deepEqual(await p.locator('.dock a').allTextContents(), [longName, 'Service 29', 'Service 3']);
+    await button('Unfavorite Service 29');
+    await p.locator('.dock a:nth-child(3)').waitFor({ state: 'detached' });
+  }
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await p.reload();
@@ -301,6 +392,6 @@ try {
   throw error;
 } finally {
   await browser?.close();
-  server.close();
+  await server.close();
   await rm(data, { recursive: true, force: true });
 }

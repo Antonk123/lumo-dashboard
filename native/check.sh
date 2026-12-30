@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# The API suite needs Linux loopback aliases. The driver runs the release
+# binary and Chromium without external network access.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=${NATIVE_IMAGE:-lumo:native-check-$$}
+runner="lumo:native-runner-$$"
+scratch=$(mktemp -d)
+container=
+cleanup() {
+  if [[ -n $container ]]; then docker rm -fv "$container" >/dev/null; fi
+  rm -rf "$scratch"
+  docker image rm "$runner" >/dev/null 2>&1 || true
+  if [[ -z ${NATIVE_IMAGE:-} ]]; then docker image rm "$image" >/dev/null 2>&1 || true; fi
+}
+trap cleanup EXIT
+if [[ -z ${NATIVE_IMAGE:-} ]]; then
+  docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
+fi
+docker build --target unit --output type=cacheonly .
+docker build -f test/Dockerfile -t "$runner" .
+container=$(docker create "$image")
+docker cp "$container:/lumo" "$scratch/lumo"
+docker rm -v "$container" >/dev/null
+container=
+run_tests() {
+  docker run --rm --network none --shm-size=512m \
+    -v "$scratch/lumo:/lumo:ro" \
+    "$runner" "$@"
+}
+run_tests node --test test/*.test.mjs test/parity.mjs native/contract.mjs
+run_tests npm run test:ui

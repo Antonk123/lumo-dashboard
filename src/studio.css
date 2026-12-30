@@ -37,7 +37,7 @@
   font-size: 14px;
   margin-block: 4px 8px;
 }
-.studio small {
+.studio small:not(.ws-preview *) {
   display: block;
   font-size: 12px;
   line-height: 1.4;
@@ -114,62 +114,30 @@
   padding: 6px 10px;
   margin-bottom: 3px;
 }
-.studio .ws-preview {
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 20px;
-  background: linear-gradient(140deg, var(--tint), transparent);
-}
-.studio .ws-preview h3 {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  font-size: 16px;
-  margin: 0;
-}
-.studio .ws-preview h3 small {
-  flex: none;
-  max-width: 46%;
-  overflow-wrap: normal;
-}
-.studio .ws-preview small {
-  display: inline;
-  font-weight: 400;
-}
-.studio .ws-drives {
-  margin-top: 16px;
+.ws-stage {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 16px;
-}
-.studio .ws-drives b {
-  display: block;
-  margin-bottom: 2px;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.studio .ws-drives > div {
-  --space-color: var(--focus);
-}
-.studio .ws-drives .ws-low {
-  --space-color: var(--accent);
-}
-.studio .ws-drives strong {
-  font-size: 16px;
-  color: var(--space-color);
-}
-.studio .ws-bar {
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 192px;
+  padding: 10px;
   background: var(--tint);
-  margin-top: 8px;
-  border-radius: 6px;
+  border-radius: 20px;
 }
-.studio .ws-bar span {
-  display: block;
-  height: 6px;
-  border-radius: inherit;
-  background: var(--space-color);
+.ws-preview {
+  zoom: 0.88;
+}
+.ws-preview .wd-gear,
+.ws-preview .wd-cap button {
+  display: none;
+}
+.ws-preview .wd-cap {
+  padding-right: 0;
+}
+.ws-preview .wd-storage .wd-cap small {
+  display: none;
+}
+.ws-preview .wd-load {
+  gap: 8px;
 }
 .studio .ws-item {
   text-align: left;
@@ -186,16 +154,10 @@
   flex-wrap: wrap;
   gap: 0;
 }
-:root[data-theme='light'] .studio :is(.ws-library, .ws-preview) svg {
+:root[data-theme='light'] .studio .ws-library svg {
   filter: brightness(0.55);
 }
 @media (max-width: 420px) {
-  .studio .ws-drives {
-    gap: 8px;
-  }
-  .studio .ws-drives strong {
-    font-size: 14px;
-  }
   .studio .ws-library button {
     padding-inline: 10px;
   }

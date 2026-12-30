@@ -1,0 +1,16 @@
+# Build this checkout in a separate Compose project and volume.
+name: lumo-local
+services:
+  lumo:
+    extends:
+      file: compose.yaml
+      service: lumo
+    image: lumo:local
+    restart: "no"
+    pull_policy: never
+    build:
+      context: .
+      args:
+        REVISION: ${REVISION:-local}
+volumes:
+  data:

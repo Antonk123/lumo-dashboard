@@ -3,18 +3,15 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { once } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { createApp } from '../server.mjs';
+import { startServer } from './backend.mjs';
 
 const data = await mkdtemp(join(tmpdir(), 'lumo-settings-'));
-const server = await createApp(data, 'e'.repeat(40));
-server.listen(0, '127.0.0.1');
-await once(server, 'listening');
+const server = await startServer(data, 'e'.repeat(40));
 let browser;
 try {
   const mode = process.argv[2];
-  const home = `http://127.0.0.1:${server.address().port}/`;
+  const home = `${server.url}/`;
   const pw = randomBytes(22).toString('hex');
   const feedPath = join(data, 'discovery.json');
   const writeFeed = (stats = {}, at = Date.now()) =>
@@ -128,10 +125,16 @@ try {
     }
   }
   async function visitSources() {
-    const snapshot = p.waitForResponse(new URL('api/discovery', home).href);
-    await p.reload();
+    // Close the old document's event stream before waiting for a new discovery request.
+    await p.goto('about:blank');
+    const snapshot = p.waitForRequest(new URL('api/discovery', home).href).then(async (request) => {
+      const response = await request.response();
+      assert.equal(response?.status(), 200, 'the new document must receive a discovery snapshot');
+      return response.json();
+    });
+    const [feed] = await Promise.all([snapshot, p.goto(home)]);
     await btn('Settings').click(); await section('Sources').click();
-    return (await snapshot).json();
+    return feed;
   }
   const sourceRow = (title) => p.locator('.settings-row').filter({ has: p.getByText(title, { exact: true }) });
   async function collectorStatus() {
@@ -210,6 +213,10 @@ try {
     await area.getByRole('textbox', { name: 'Find an app' }).clear();
     if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'settings-desktop.png')});
     await sections.getByRole('button', { name: /^Dashboard/ }).click();
+    const dark = btn('Dark');
+    await dark.hover();
+    await dark.evaluate(el => Promise.all(el.getAnimations().map(anim => anim.finished)));
+    assert.equal(await dark.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(195, 227, 255)');
     await btn('Light').click(); await p.waitForFunction(() => document.documentElement.dataset.theme === 'light');
     await btn('Open Widget Studio').click(); await dlg('Widgets').waitFor(); await p.keyboard.press('Escape');
     await heading('Dashboard').waitFor();
@@ -251,6 +258,6 @@ try {
     : 'PASS Settings responsive routes, real saved apps/groups/favorite/theme, shared editors, watchlist retry/cancellation, sources and role boundaries');
 } finally {
   await browser?.close();
-  await new Promise((resolve) => server.close(resolve));
+  await server.close();
   await rm(data, { recursive: true, force: true });
 }

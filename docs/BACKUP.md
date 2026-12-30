@@ -1,13 +1,13 @@
 # Backup and restore
 
-`backup.mjs` is part of the image. It writes one compressed file that is enough to bring an installation back on an empty volume, and it can run while Lumo is in use. The examples use the Compose file from this repository; run them in its directory.
+The Lumo image includes `/lumo backup`. It writes one compressed file that is enough to bring an installation back on an empty volume, and it can run while Lumo is in use. Run the examples from the directory containing the Compose file.
 
 ## Back up
 
 ```sh
 umask 077
-docker compose exec -T lumo node backup.mjs create > lumo-backup.tmp &&
-  docker compose exec -T lumo node backup.mjs verify < lumo-backup.tmp &&
+docker compose exec -T lumo /lumo backup create > lumo-backup.tmp &&
+  docker compose exec -T lumo /lumo backup verify < lumo-backup.tmp &&
   mv lumo-backup.tmp "lumo-$(date +%Y%m%d-%H%M%S).json.gz"
 ```
 
@@ -19,7 +19,7 @@ Run it before every upgrade, and from cron or a systemd timer on the Docker host
 
 | Included | Left out |
 | --- | --- |
-| `lumo.sqlite`: accounts and dashboards | Active sign-ins; everyone signs in again after a restore |
+| `lumo.sqlite`: accounts, administrator roles and dashboards | Active sign-ins; everyone signs in again after a restore |
 | `settings.json`: display name | `setup-code`, which only exists before enrollment |
 | `attention-watchlist.json` | `discovery.json`; the collector writes a new snapshot |
 | `hermes-aliases.json` | `attention-hermes/`; a handoff job must never run twice |
@@ -30,8 +30,10 @@ The collector, the Hermes worker, the reverse proxy and the Compose settings liv
 
 Restore into the version that made the backup or a newer one. A restore replaces all accounts and dashboards; changes made after the backup leave the running installation.
 
+A backup with multiple administrators requires a Rust image with multi-admin support. Restoring it reinstates the roles from the backup. Review any grants or revocations made since then.
+
 ```sh
-docker compose exec -T lumo node backup.mjs restore < lumo-20260101-120000.json.gz
+docker compose exec -T lumo /lumo backup restore < lumo-20260101-120000.json.gz
 docker compose restart lumo
 ```
 
@@ -43,7 +45,7 @@ If Lumo cannot start, because the database is damaged for example, use a tempora
 
 ```sh
 docker compose stop lumo
-docker compose run --rm --no-deps -T lumo node backup.mjs restore < lumo-20260101-120000.json.gz
+docker compose run --rm --no-deps -T lumo /lumo backup restore < lumo-20260101-120000.json.gz
 docker compose up -d --wait
 ```
 
@@ -55,8 +57,8 @@ The replaced files stay in the volume in `before-restore-<time>`. The same comma
 
 ```sh
 docker compose exec -T -e DATA_DIR=/app/data/before-restore-20260101T120000000Z lumo \
-  node backup.mjs create > before-restore.json.gz
-docker compose exec -T lumo node backup.mjs restore < before-restore.json.gz
+  /lumo backup create > before-restore.json.gz
+docker compose exec -T lumo /lumo backup restore < before-restore.json.gz
 docker compose restart lumo
 ```
 
@@ -68,4 +70,8 @@ To return to an older image, keep the volume and follow [Delivery](DELIVERY.md).
 
 ## Installations without Compose
 
-Use the container name: `docker exec -i NAME node backup.mjs …`, without `-t`, then `docker restart NAME`. From source, run `node backup.mjs …` in the checkout with the same `DATA_DIR` and the same user as the server.
+Use `docker exec -i NAME /lumo backup …` without `-t`. After staging a restore, run `docker restart NAME`. For a standalone Rust build, run `lumo backup …` with the same `DATA_DIR` and user as the server.
+
+## Older Node images
+
+For an older Node image with backup support, substitute `node backup.mjs` for `/lumo backup` in the container commands. Keep the same subcommands, redirections and restart steps. For a Node server run from a checkout, use `node backup.mjs …` in that checkout with the server's `DATA_DIR` and user.

@@ -3,20 +3,25 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import fs from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { applyRestore, createBackup, stageRestore, verifyBackup } from '../backup.mjs';
-import { createApp } from '../server.mjs';
+import { rust, startServer } from './backend.mjs';
 
 const password = randomBytes(24).toString('hex');
 const headers = { 'x-lumo': '1', 'content-type': 'application/json' };
-const cli = fileURLToPath(new URL('../backup.mjs', import.meta.url));
-const run = (dir, command, input) =>
-  spawnSync(process.execPath, [cli, command], { input, env: { ...process.env, DATA_DIR: dir } });
+function run(dir, command, input) {
+  const result = spawnSync(rust, ['backup', command], { input, env: { ...process.env, DATA_DIR: dir } });
+  assert.ifError(result.error);
+  return result;
+}
+
+function checked(dir, command, input) {
+  const result = run(dir, command, input);
+  assert.equal(result.status, 0, String(result.stderr));
+  return result.stdout;
+}
 
 async function volume(t) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-backup-'));
@@ -24,17 +29,8 @@ async function volume(t) {
   return dir;
 }
 async function start(t, dir, label) {
-  const server = await createApp(dir, 'local', label);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const stop = async () => {
-    if (!server.listening) return;
-    server.closeAllConnections();
-    server.close();
-    await once(server, 'close');
-  };
+  const { url, close: stop } = await startServer(dir, 'local', label);
   t.after(stop);
-  const url = `http://127.0.0.1:${server.address().port}`;
   const post = (path, body) =>
     fetch(`${url}/api/${path}`, { method: 'POST', headers, body: JSON.stringify({ username: 'owner', password, ...body }) });
   const cookieOf = (res) => {
@@ -77,9 +73,7 @@ const leftovers = async (dir) => (await readdir(dir)).filter((name) => /^\.backu
 test('a backup of a running instance restores accounts, dashboards and settings on an empty volume', async (t) => {
   const { dir, app, cookie } = await enrolled(t);
   await writeFile(join(dir, 'discovery.json'), '{}');
-  const created = run(dir, 'create');
-  assert.equal(created.status, 0, String(created.stderr));
-  const bytes = created.stdout;
+  const bytes = checked(dir, 'create');
   const doc = JSON.parse(gunzipSync(bytes));
   assert.deepEqual(Object.keys(doc.files), ['lumo.sqlite', 'settings.json', 'attention-watchlist.json']);
   assert.equal((await app.get(cookie)).status, 200, 'a backup must not sign anyone out');
@@ -87,9 +81,8 @@ test('a backup of a running instance restores accounts, dashboards and settings 
 
   const target = await volume(t);
   const first = await start(t, target, 'Empty');
-  const restored = run(target, 'restore', bytes);
-  assert.equal(restored.status, 0, String(restored.stderr));
-  assert.match(String(restored.stdout), /Restart Lumo/);
+  const restored = checked(target, 'restore', bytes);
+  assert.match(String(restored), /Restart Lumo/);
   assert.match(await (await fetch(first.url)).text(), /content="Empty"/, 'nothing changes before the restart');
   await first.stop();
 
@@ -105,63 +98,61 @@ test('a backup of a running instance restores accounts, dashboards and settings 
 
 test('replaced data is kept and can be brought back with the same commands', async (t) => {
   const { dir, app, cookie } = await enrolled(t);
-  const old = createBackup(dir, 'test');
+  const old = checked(dir, 'create');
   assert.equal((await app.addApp(cookie, 'later')).status, 200);
-  stageRestore(dir, old);
-  assert.throws(() => stageRestore(dir, old), /already waiting/);
+  checked(dir, 'restore', old);
+  const pending = run(dir, 'restore', old);
+  assert.equal(pending.status, 1);
+  assert.match(String(pending.stderr), /already waiting/);
   await app.stop();
 
   const restored = await start(t, dir);
   assert.deepEqual(await restored.apps(await restored.login()), ['kept']);
   const previous = (await readdir(dir)).find((name) => name.startsWith('before-restore-'));
   assert.equal((await stat(join(dir, previous))).mode & 0o777, 0o700);
-  stageRestore(dir, createBackup(join(dir, previous), 'test'));
+  checked(dir, 'restore', checked(join(dir, previous), 'create'));
   await restored.stop();
 
   const undone = await start(t, dir);
   assert.deepEqual(await undone.apps(await undone.login()), ['kept', 'later']);
 });
 
-test('an interrupted restore continues at the next start, whichever step it stopped at', async (t) => {
+test('startup resumes an interrupted restore and preserves the replaced files exactly once', async (t) => {
   const { dir, app } = await enrolled(t);
-  const bytes = createBackup(dir, 'test');
+  const bytes = checked(dir, 'create');
   await app.stop();
   const names = ['lumo.sqlite', 'lumo.sqlite-journal', 'settings.json', 'attention-watchlist.json', 'hermes-aliases.json'];
-  let finished = false;
-  for (let step = 0; !finished; step++) {
-    assert.ok(step < 20);
-    const target = await volume(t);
-    for (const name of names) await writeFile(join(target, name), 'old ' + name);
-    const { files } = stageRestore(target, bytes);
-    let count = 0;
-    const real = fs.renameSync;
-    fs.renameSync = (...args) => {
-      if (count++ === step) throw new Error('power loss');
-      return real(...args);
-    };
-    try {
-      applyRestore(target);
-      finished = true;
-    } catch (error) {
-      assert.equal(error.message, 'power loss');
-    } finally {
-      fs.renameSync = real;
-    }
-    if (!finished) applyRestore(target);
-    const previous = (await readdir(target)).filter((name) => name.startsWith('before-restore-'));
-    assert.equal(previous.length, 1);
-    for (const name of names) {
-      assert.equal(await readFile(join(target, previous[0], name), 'utf8'), 'old ' + name, `step ${step}`);
-      assert.equal(fs.existsSync(join(target, name)), files.includes(name), `step ${step}: ${name}`);
-    }
-    assert.notEqual(String(await readFile(join(target, 'settings.json'))), 'old settings.json');
-    assert.equal(applyRestore(target), null);
+  const target = await volume(t);
+  for (const name of names) await writeFile(join(target, name), 'old ' + name);
+  checked(target, 'restore', bytes);
+
+  // Model a stop just after installing the new database. The Rust unit test
+  // checks every rename boundary; here startup must open the resumed volume.
+  const pending = join(target, 'restore-pending');
+  for (const name of ['lumo.sqlite-journal', 'lumo.sqlite']) {
+    await rename(join(target, name), join(pending, name));
   }
+  await rename(join(pending, 'new', 'lumo.sqlite'), join(target, 'lumo.sqlite'));
+
+  const resumed = await start(t, target);
+  assert.deepEqual(await resumed.apps(await resumed.login()), ['kept']);
+  await resumed.stop();
+  const restarted = await start(t, target);
+  assert.deepEqual(await restarted.apps(await restarted.login()), ['kept']);
+  await restarted.stop();
+  const previous = (await readdir(target)).filter(name => name.startsWith('before-restore-'));
+  assert.equal(previous.length, 1);
+  for (const name of names) {
+    assert.equal(await readFile(join(target, previous[0], name), 'utf8'), 'old ' + name);
+  }
+  assert.deepEqual(await leftovers(target), []);
+  await assert.rejects(stat(join(target, 'hermes-aliases.json')), { code: 'ENOENT' });
+  assert.equal(await readFile(join(target, 'attention-watchlist.json'), 'utf8'), watchlist);
 });
 
 test('damaged, foreign and incomplete backups are refused without touching data', async (t) => {
   const { dir, app } = await enrolled(t);
-  const bytes = createBackup(dir, 'test');
+  const bytes = checked(dir, 'create');
   const change = (edit) => {
     const doc = JSON.parse(gunzipSync(bytes));
     edit(doc);
@@ -181,8 +172,8 @@ test('damaged, foreign and incomplete backups are refused without touching data'
   };
   const before = await readdir(dir);
   for (const [name, input] of Object.entries(bad)) {
-    assert.throws(() => verifyBackup(dir, input), Error, name);
-    assert.throws(() => stageRestore(dir, input), Error, name);
+    assert.equal(run(dir, 'verify', input).status, 1, name);
+    assert.equal(run(dir, 'restore', input).status, 1, name);
   }
   assert.deepEqual(await readdir(dir), before);
   const refused = run(dir, 'restore', bad.truncated);

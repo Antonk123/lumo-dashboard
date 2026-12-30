@@ -4,8 +4,7 @@
 
 ## Verification
 
-- [ ] `npm run check`
-- [ ] `npm run test:ui` if the interface changed
+- [ ] `npm run check` (includes browser tests)
 - [ ] Python suites if `tools/` changed
 
 ## Checklist

@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { discovery } from '../discovery.mjs';
+import { randomBytes } from 'node:crypto';
+import { startApi } from './backend.mjs';
 
 async function sample(t, extras) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-telemetry-'));
@@ -12,7 +13,21 @@ async function sample(t, extras) {
     join(dir, 'discovery.json'),
     JSON.stringify({ version: 1, at: Date.now(), apps: [], ...extras }),
   );
-  return discovery(dir);
+  const api = await startApi(dir);
+  try {
+    const setup = await api.request({
+      method: 'POST', url: '/api/setup', headers: { 'x-lumo': '1' },
+      payload: {
+        code: (await readFile(join(dir, 'setup-code'), 'utf8')).trim(),
+        username: 'operator', password: randomBytes(24).toString('hex'),
+      },
+    });
+    assert.equal(setup.statusCode, 200);
+    const cookie = setup.headers['set-cookie'].split(';')[0];
+    const feed = await api.request({ url: '/api/discovery', headers: { cookie } });
+    assert.equal(feed.statusCode, 200);
+    return feed.json();
+  } finally { await api.close(); }
 }
 test('disk catalogue is independent of the three slots, stable for legacy feeds and excludes collisions with local storage', async (t) => {
   const disk = { name: 'Archive', total: 20, free: 0 };
