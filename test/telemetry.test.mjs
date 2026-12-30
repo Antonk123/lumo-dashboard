@@ -4,8 +4,7 @@ import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { rust, startApi } from './backend.mjs';
-import { discovery } from '../discovery.mjs';
+import { startApi } from './backend.mjs';
 
 async function sample(t, extras) {
   const dir = await mkdtemp(join(tmpdir(), 'lumo-telemetry-'));
@@ -14,10 +13,9 @@ async function sample(t, extras) {
     join(dir, 'discovery.json'),
     JSON.stringify({ version: 1, at: Date.now(), apps: [], ...extras }),
   );
-  if (!rust) return discovery(dir);
   const api = await startApi(dir);
   try {
-    const setup = await api.inject({
+    const setup = await api.request({
       method: 'POST', url: '/api/setup', headers: { 'x-lumo': '1' },
       payload: {
         code: (await readFile(join(dir, 'setup-code'), 'utf8')).trim(),
@@ -26,7 +24,7 @@ async function sample(t, extras) {
     });
     assert.equal(setup.statusCode, 200);
     const cookie = setup.headers['set-cookie'].split(';')[0];
-    const feed = await api.inject({ url: '/api/discovery', headers: { cookie } });
+    const feed = await api.request({ url: '/api/discovery', headers: { cookie } });
     assert.equal(feed.statusCode, 200);
     return feed.json();
   } finally { await api.close(); }
