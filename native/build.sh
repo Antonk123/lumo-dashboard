@@ -1,5 +1,5 @@
 #!/bin/sh
-# Usage: sh native/build.sh [--release] (Rust, wasm32 target, wasm-bindgen-cli)
+# Usage: sh native/build.sh [--release | --web-only] (Rust, wasm32 target, wasm-bindgen-cli)
 set -eu
 case "${CARGO_TARGET_DIR:-}" in
   ""|/*) ;;
@@ -30,4 +30,7 @@ cp -R ../public/. web/
 cp "$stage/$bundle.js" "$stage/${bundle}_bg.wasm" web/assets/
 cp "$stage/site.css" "web/assets/$style.css"
 sed -e "s/@bundle@/$bundle/g" -e "s/@style@/$style/g" index.html >web/index.html
+if [ "${1:-}" = --web-only ]; then
+    exit 0
+fi
 cargo build --locked -p lumo-server "$@"

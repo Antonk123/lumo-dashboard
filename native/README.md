@@ -22,11 +22,11 @@ Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web contain
 
 ## Build and test
 
-On Unix, use Rust with the wasm32-unknown-unknown target and the wasm-bindgen CLI matching Cargo.lock. Docker handles these tools for the release image. Use Node for the test drivers and Chromium for the browser checks. The Docker suite supplies both.
+On Unix, use Rust with the `wasm32-unknown-unknown` target. The installer reads the wasm-bindgen CLI version from `native/Cargo.lock`. Docker builds the browser bundle once on the build platform and embeds it in the server built for each target platform. Use Node for the test drivers and Chromium for the browser checks. The Docker suite supplies both.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.131 --locked --bin wasm-bindgen
+sh native/install-bindgen.sh
 sh native/build.sh
 cargo test --locked --workspace --manifest-path native/Cargo.toml
 npm ci --ignore-scripts
@@ -37,6 +37,8 @@ npm run test:ui
 bash native/check.sh
 bash native/compare.sh
 ```
+
+Run `sh native/build.sh --web-only` to generate `native/web` on its own.
 
 The Linux check runs the HTTP and backup tests, [cross-runtime cases](../rust/parity.mjs) and [native contracts](contract.mjs) against the release executable. Three tests that monkey-patch Node's clock and filesystem are Node-only. The Rust suite exercises the corresponding snapshot and timing checks. The native Watchlist test exercises the real app and uses the Settings suite for navigation in place of React component hooks.
 
