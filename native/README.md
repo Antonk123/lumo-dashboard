@@ -48,3 +48,44 @@ bash native/compare.sh
 The Linux check runs the HTTP and backup tests, [cross-runtime cases](../rust/parity.mjs) and [native contracts](contract.mjs) against the release executable. Three tests that monkey-patch Node's clock and filesystem are Node-only. The Rust suite exercises the corresponding snapshot and timing checks. The native Watchlist test exercises the real app and uses the Settings suite for navigation in place of React component hooks.
 
 The comparison rebuilds both reference images from Git commit `5747ba6` and the native image from this checkout. It requires local Git history. With the three images already built, use `SKIP_BUILD=1 ROUNDS=5 bash native/compare.sh`. The [load generator](../rust/bench.mjs) is unchanged. No production data is used.
+
+## Three-way comparison
+
+The native image is built from `75ea834`. The two reference images come from `5747ba6` (Node 26 and Rust with the same React client). Docker reports Linux/arm64 for all three. Local image sizes are decimal MB from Docker inspect. The native executable is 15.49 MB including the UI. The benchmark has no explicit container resource limits.
+
+### Server
+
+Each of [five rounds](results.csv) used fresh volumes, rotating order, a member with 64 apps, eight favorites and eight groups, then 500 warm-up reads. The driver timed 1,000 sequential GETs, 10,000 GETs across eight clients and 100 sequential theme changes. The table shows medians across the five per-run measurements. RSS comes from the server process only. CPU counts the server's ticks during concurrent reads. See [the reference methodology](../rust/README.md).
+
+| Metric | Node + React | Rust + React | Rust + WASM |
+| --- | ---: | ---: | ---: |
+| Local Docker image, MB | 276.98 | 26.30 | 38.63 |
+| RSS after restart, MiB | 90.64 | 4.75 | 6.85 |
+| Warm RSS, MiB | 109.13 | 4.95 | 7.42 |
+| Peak RSS including login, MiB | 122.52 | 36.64 | 38.62 |
+| Login, ms | 262.75 | 260.61 | 267.20 |
+| Dashboard GET p50, ms | 0.299 | 0.424 | 0.137 |
+| Dashboard GET p95, ms | 0.545 | 0.678 | 0.438 |
+| GET/s with eight clients | 3,687 | 3,298 | 8,554 |
+| CPU ms per 1,000 concurrent reads | 195 | 315 | 92 |
+| Dashboard PUT p50, ms | 6.097 | 6.028 | 6.231 |
+
+The main benchmark repeatedly requests an unchanged dashboard. The native server reuses serialized bytes after checking SQLite's data version. The other servers rebuild the response. The speedup is specific to these implementations and this workload. Login and save times were similar.
+
+A separate [write/read experiment](after-write.csv) isolates that effect. In a disposable copy of the same driver, keep enrollment, seeding and the 500 warm-up GETs, then replace the timed loops with 100 alternating theme PUTs. Immediately after each successful PUT, time two sequential GETs using the same cookie. Check both ETags against that PUT and drain each response. The five-run median of per-run p50s was 0.455 / 0.548 / 0.538 ms on the first read and 0.395 / 0.499 / 0.274 ms on the second, in table order. Node was fastest on the first read after a write. Compare values within each experiment, since the timing and workload differ.
+
+### Browser
+
+Run `node native/client.mjs` after building the three images. [Raw results](client-results.csv) include a warm-up round (0) that is excluded from the medians. A local headless Microsoft Edge browser with a 1440 × 930 viewport loaded an authenticated member dashboard in a fresh context and reloaded it. The timer stops once eight favorite links have layout and are outside the inert server-rendered subtree. This is a readiness indicator, not a timing of the first frame or a measured click. The test uses loopback with no network throttling.
+
+| Metric | Node + React | Rust + React | Rust + WASM |
+| --- | ---: | ---: | ---: |
+| Empty browser cache, ms | 112 | 117 | 101 |
+| Reload, ms | 75 | 89 | 60 |
+| CSS, JS and WASM encoded body, kB | 126.4 | 126.4 | 591.3 |
+
+The native client sent about 4.7 times as many bytes of code and styles on an empty browser cache. This figure excludes HTML (including native SSR state), artwork, fonts, headers and API bodies. Cached resources can retain their encoded size on reload. Real network latency, bandwidth, mobile hardware and user data may change the result. Browser memory and live provider traffic were outside this test.
+
+### Verification scope
+
+The candidate passed 84 Rust tests and 70 Linux HTTP, backup and interoperability tests with three Node-only hooks skipped. All six browser invocations were run separately, including native Watchlist scenarios with mocked responses and real Settings navigation. A separate local browser check saved a synthetic monitor through the actual API, reloaded and opened its status. The Docker smoke test covered setup, replacement, backup and restoration after losing a test volume. Provider and Hermes tests used fixtures. No production service was contacted.
