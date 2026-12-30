@@ -766,8 +766,10 @@
   .wd-drives[data-deck-square] > button {
     flex: 1 1 calc((100% - 2 * var(--gap) - 0.5px) / 3);
     width: auto;
-    max-width: 440px;
     aspect-ratio: auto;
+  }
+  .wd-cards[data-deck-square] > .wd-tile {
+    max-width: 440px;
   }
   :is(.wd-cards, .wd-drives)[data-deck-square] > :last-child:nth-child(3n + 1) {
     max-width: min(360px, 100%);
@@ -788,6 +790,9 @@
   }
   @container wd-card (min-width: 174px) {
     :is(.wd-cards, .wd-drives)[data-deck-square] .wd-body {
+      --tile-title: clamp(13px, 7cqi, 16px);
+      --tile-value: clamp(24px, 10.6cqi, 33px);
+      --tile-unit: clamp(12px, 5cqi, 14px);
       grid-template: 'title' 24px 'reading' 34px 'detail' 24px / minmax(0, 1fr);
       gap: 4px 8px;
       text-align: left;
@@ -845,7 +850,7 @@
   }
   @container wd-card (min-width: 230px) {
     .wd-cards[data-deck-square] .wd-body:has(.wd-inline-chart) {
-      grid-template: 'title title' 24px 'reading chart' 34px 'detail chart' 24px / minmax(0, 1fr) min(34%, 128px);
+      grid-template: 'title title' 24px 'reading chart' 34px 'detail chart' 24px / minmax(0, 1fr) clamp(60px, 45cqi - 42px, 128px);
     }
     .wd-inline-chart {
       display: block;
@@ -858,9 +863,25 @@
       width: 100%;
       height: 100%;
     }
-    .wd-inline-chart.wd-bins,
+    .wd-inline-chart:has(.wd-bins) {
+      height: 20px;
+    }
     .wd-inline-chart .wd-bins {
       gap: 1px;
+    }
+  }
+  @container wd-card (min-width: 432px) {
+    .wd-drives[data-deck-square] .wd-body {
+      grid-template: 'title title' 24px 'reading detail' 36px / repeat(2, minmax(0, 1fr));
+      min-height: 90px;
+      gap: 6px 12px;
+      padding-inline: 16px;
+    }
+    .wd-inline-drive {
+      gap: 6px;
+    }
+    .wd-inline-drive .wd-bar {
+      height: 6px;
     }
   }
 }
