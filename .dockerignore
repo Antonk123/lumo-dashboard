@@ -1,5 +1,4 @@
 **
-!native/
 !native/Cargo.toml
 !native/Cargo.lock
 !native/core/**
@@ -9,7 +8,6 @@
 !native/build.sh
 !native/install-bindgen.sh
 !native/index.html
-!rust/
 !rust/src/attention/**
 !rust/src/discovery.rs
 !rust/src/backup.rs
