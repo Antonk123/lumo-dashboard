@@ -92,7 +92,7 @@ async function fixture(t, apps = [plex, queue], { clock = false, sse = false } =
     assert.match(stream.headers()['content-type'], /^text\/event-stream(?:;|$)/);
   }
   await page.getByRole('button', { name: 'Discover', exact: true }).click();
-  await row(apps[0].name).waitFor();
+  await row(apps[0].name).first().waitFor();
   t.after(() => assert.deepEqual(errors, [], 'uncaught browser errors'));
   return { page, modal, button, row, add, feed, readApps, apply, writes };
 }
@@ -127,6 +127,118 @@ async function holdDiscovery(page) {
     },
   };
 }
+
+test('a renamed DNS shortcut remembers its discovered endpoint until deletion', async (t) => {
+  const first = { ...queue, url: 'http://192.0.2.10:8080/' };
+  const second = { ...first, url: 'http://192.0.2.10:8081/' };
+  const f = await fixture(t, [first, second]);
+  const button = (name) => f.page.getByRole('button', { name, exact: true });
+  await f.row(first.name).first().click();
+  await f.apply(1);
+  await button(`Edit ${first.name}`).click();
+  await f.modal.getByLabel('App name').fill('My queue');
+  await f.modal.getByLabel('URL', { exact: true }).fill('https://new.example.test/');
+  await f.button('Save app').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  await f.feed([{ ...first, name: 'Renamed upstream', source: 'Manual' }, second]);
+  await f.page.reload();
+  const shortcut = f.page.locator('article a[href="https://new.example.test/"]');
+  await shortcut.waitFor();
+  assert.match(await shortcut.innerText(), /Source: Responding/);
+  await f.page.locator('.inbox').getByText('1 new app', { exact: true }).waitFor();
+  await button('Discover').click();
+  await f.row(second.name).waitFor();
+  assert.equal(await f.row('Renamed upstream').count(), 0);
+  await Promise.all([
+    f.page.waitForResponse((res) => res.url().endsWith('/api/discovery')),
+    f.button('Refresh suggestions').click(),
+  ]);
+  await f.modal.getByText('1 new app', { exact: true }).waitFor();
+  assert.equal(await f.row('Renamed upstream').count(), 0);
+  await f.page.keyboard.press('Escape');
+  await f.feed([{ ...first, name: 'Renamed upstream' }, second, { ...service('Proxy', 'new', 'Proxy'), status: 'down' }]);
+  await f.page.reload();
+  assert.equal((await shortcut.locator('.app-status').innerText()).trim(), 'Not responding');
+  await button('Edit My queue').click();
+  await f.button('Delete app').click();
+  await f.button('Confirm deletion').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  await button('Discover').click();
+  await f.row('Renamed upstream').waitFor();
+  assert.equal(await f.row(second.name).count(), 1);
+});
+
+test('a legacy edit before the first discovery response after login keeps the original match', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const api = new URL(endpoint, page.url()).href;
+  const current = await page.request.get(api);
+  const seeded = await page.request.put(api, {
+    headers: { 'x-lumo': '1', 'if-match': current.headers().etag, origin: new URL(api).origin },
+    data: {
+      ...await current.json(),
+      apps: [{ ...shortcut(queue), id: 'legacy', icon: 'globe', description: '' }],
+    },
+  });
+  assert.equal(seeded.status(), 200);
+  await f.button('Close').click();
+  await button('Account').click();
+  await f.button('Sign out').click();
+  await page.getByLabel('Username').fill('discovery-admin');
+  await page.getByLabel('Password').fill('disposable-discovery-fixture');
+  const held = await holdDiscovery(page);
+  await Promise.all([page.waitForRequest('**/api/discovery'), button('Sign in').click()]);
+  try {
+    await button(`Edit ${queue.name}`).click();
+    await f.modal.getByLabel('URL', { exact: true }).fill('https://new.example.test/');
+    await f.button('Save app').click();
+    await f.modal.waitFor({ state: 'hidden' });
+  } finally {
+    await held.respond((route) => route.continue());
+  }
+  await button('Discover').click();
+  await f.row(plex.name).waitFor();
+  assert.equal(await f.row(queue.name).count(), 0);
+  await page.reload();
+  await button('Discover').click();
+  await f.row(plex.name).waitFor();
+  assert.equal(await f.row(queue.name).count(), 0);
+});
+
+test('editing a pre-upgrade shortcut retains its group, favorite and source match', async (t) => {
+  const first = { ...portal, url: 'http://192.0.2.20:9000/app/' };
+  const other = { ...queue, url: 'http://192.0.2.20:9000/other/' };
+  const f = await fixture(t, [first, other]);
+  const api = new URL(endpoint, f.page.url()).href;
+  const current = await f.page.request.get(api);
+  const favorites = ['existing'];
+  const groups = [{ id: 'group', name: 'Services', items: favorites }];
+  const seeded = await f.page.request.put(api, {
+    headers: { 'x-lumo': '1', 'if-match': current.headers().etag, origin: new URL(api).origin },
+    data: {
+      ...await current.json(), favorites, groups,
+      apps: [{ ...shortcut(first), id: 'existing', icon: 'globe', description: '' }],
+    },
+  });
+  assert.equal(seeded.status(), 200);
+  await f.page.setViewportSize({ width: 393, height: 852 });
+  await f.page.reload();
+  await f.page.getByRole('button', { name: 'Open group Services' }).click();
+  await f.button(`Edit ${first.name}`).click();
+  await f.modal.getByLabel('URL', { exact: true }).fill('https://proxy.example.test/');
+  await f.button('Save app').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  const saved = await (await f.page.request.get(api)).json();
+  assert.deepEqual(saved.groups, groups);
+  assert.deepEqual(saved.favorites, favorites);
+  assert.equal(saved.apps[0].id, 'existing');
+  assert.equal(saved.apps[0].url, 'https://proxy.example.test/');
+  await f.page.reload();
+  await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await f.row(other.name).waitFor();
+  assert.equal(await f.row(first.name).count(), 0);
+});
 
 test('import explains identical names and distinguishes an already imported file', async (t) => {
   const f = await fixture(t);

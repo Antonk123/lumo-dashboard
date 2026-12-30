@@ -1,4 +1,4 @@
-use crate::discover::{key_for, status_mark, suggested};
+use crate::discover::{fingerprint, key_for, status_mark, suggested};
 use crate::*;
 use maud::{Markup, PreEscaped, html};
 use std::collections::{HashMap, HashSet};
@@ -146,7 +146,7 @@ fn app_statuses(a: &App) -> HashMap<String, &str> {
     if a.admin() && !a.feed_failed && fresh(&a.feed) {
         arr(&a.feed["apps"])
             .iter()
-            .map(|app| (key_for(s(&app["url"])), s(&app["status"])))
+            .map(|app| (fingerprint(&key_for(s(&app["url"]))), s(&app["status"])))
             .collect()
     } else {
         HashMap::new()
@@ -208,7 +208,9 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
                         }
                     }
                     @if a.admin() {
-                        (status_mark(statuses.get(&key_for(raw_url)).copied().unwrap_or("unknown"), true))
+                        @let direct = statuses.get(&fingerprint(&key_for(raw_url)));
+                        @let source = statuses.get(s(&app["discoveryKey"]));
+                        (status_mark(direct.or(source).copied().unwrap_or("unknown"), true, direct.is_none() && source.is_some()))
                     }
                 }
             }

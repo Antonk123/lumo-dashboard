@@ -418,12 +418,15 @@ fn save_app(a: &mut App, fields: &Value) -> Effect {
     };
     let existing = app_to_edit(a);
     let id = existing.map_or_else(uid, |app| s(&app["id"]).to_owned());
-    let next = json!({
+    let mut next = json!({
         "id": id, "name": a.editors.name.trim(), "url": url, "category": a.editors.category.trim(),
         "description": a.editors.description.trim(), "icon": a.editors.icon,
     });
     let mut apps = arr(&a.data["apps"]).to_vec();
     if let Some(app) = apps.iter_mut().find(|app| app["id"] == id) {
+        if let Some(key) = discover::origin_on_edit(a, app, &url) {
+            next["discoveryKey"] = json!(key);
+        }
         *app = next;
     } else {
         apps.push(next);
