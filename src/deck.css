@@ -56,6 +56,7 @@
 .wd-tile[data-size='small'] {
   --weight: 0.55;
   --square-scale: 0.92;
+  --cluster-max: 480px;
   --span: 72%;
   --height: 94px;
   --inset: 10px;
@@ -63,6 +64,7 @@
 .wd-tile[data-size='medium'] {
   --weight: 1;
   --square-scale: 1;
+  --cluster-max: 580px;
   --span: 86%;
   --height: 132px;
   --inset: 14px;
@@ -70,6 +72,7 @@
 .wd-tile[data-size='large'] {
   --weight: 1.65;
   --square-scale: 1.18;
+  --cluster-max: 680px;
   --span: 100%;
   --height: 172px;
   --inset: 20px;
@@ -401,11 +404,6 @@
   border-radius: 6px;
   min-width: 0;
 }
-.wd-drives:not([data-deck-square]) button > span:first-of-type {
-  font-size: 16px;
-  color: var(--tone);
-  font-weight: 600;
-}
 .wd-drives small {
   font-size: 12px;
   font-weight: 400;
@@ -414,9 +412,6 @@
   margin-top: auto;
   position: relative;
   top: 1px;
-}
-.wd-drives:not([data-deck-square]) button > :nth-last-child(2) {
-  margin-bottom: 4px;
 }
 .wd-storage [data-low] {
   --tone: var(--amber);
@@ -569,9 +564,6 @@
   .wd-drives button {
     font-size: 13px;
   }
-  .wd-drives:not([data-deck-square]) button > span:first-of-type {
-    font-size: 13px;
-  }
   .wd-drives small {
     font-size: 11px;
   }
@@ -623,9 +615,6 @@
   .wd-pager {
     background: #171c306b;
     border: 0;
-  }
-  .wd-cards:not([data-deck-square]) > :only-child {
-    width: min(100%, max(210px, var(--span)));
   }
   .wd-tile[data-size='small'] {
     --height: 64px;
@@ -731,13 +720,13 @@
     width: 100%;
   }
 }
-/* Fixed edges keep a resize local to the selected widget. Leave a fraction of
-   a pixel for flex rounding so three Medium squares always fit side by side. */
+/* Fixed edges keep a resize local. Leave room for two Medium squares and one
+   Large, with a fraction of a pixel for flex rounding. */
 :is(.wd-cards, .wd-drives)[data-deck-square] {
-  --medium-edge: min(154px, calc((100% - 2 * var(--gap) - 0.5px) / 3));
+  --medium-edge: min(154px, calc((100% - 2 * var(--gap) - 0.5px) / 3.2));
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   gap: var(--gap);
 }
@@ -850,6 +839,9 @@
   line-height: 1;
 }
 @media (width > 620px) {
+  .wd-pinned[data-deck-live] > .wd-cluster {
+    max-width: var(--cluster-max, 580px);
+  }
   .wd-cards[data-deck-square][data-deck-live] .wd-body {
     --tile-icon-row: 36px;
   }
@@ -858,19 +850,7 @@
     right: 0;
   }
 }
-@media (max-width: 500px) {
-  .wd-drives:not([data-deck-square]) {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .wd-drives:not([data-deck-square]) > :last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
-}
 @media (max-width: 380px) {
-  .wd-drives:not([data-deck-square]) {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .clock + .widget-deck .wd-pager {
     position: static;
   }

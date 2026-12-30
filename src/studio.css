@@ -133,9 +133,6 @@
 .ws-preview .wd-cap {
   padding-right: 0;
 }
-.ws-preview .wd-drives:not([data-deck-square]) {
-  gap: 10px;
-}
 .ws-preview .wd-storage .wd-cap small {
   display: none;
 }

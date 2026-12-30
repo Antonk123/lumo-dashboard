@@ -513,6 +513,50 @@ test('removing the last drive leaves an empty draft until Automatic is selected'
   assert.equal(await widget('storage').locator('[data-disk="Scratch"]').count(), 1);
 });
 
+test('mixed squares share a row on mobile and the Proxmox panel stays compact', async () => {
+  const saved = await dashboard();
+  const cards = ['apps', 'favorites', 'system', 'storage'].map(type => ({
+    ...saved.cards.find(card => card.type === type),
+    size: type === 'system' ? 'large' : 'medium',
+  }));
+  cards.push({ id: 'cluster-fixture', type: 'cluster', size: 'small' });
+  try {
+    await dashboard({ ...saved, cards });
+    await feed({ ...fresh, clusters: [{
+      id: 'lab', name: 'Lab', quorum: true,
+      nodes: ['east', 'west', 'north'].map(id => ({
+        id, name: id, online: true, cpu: 20, ram: 30, vms: 1, containers: 2,
+      })),
+    }] });
+    await page.setViewportSize({ width: 393, height: desktop.height });
+    await reload('fresh');
+    const tiles = await page.locator('.wd-cards > .wd-metric').evaluateAll(nodes => nodes.map(node => {
+      const { left, right, top, height } = node.getBoundingClientRect();
+      return { left, right, center: top + height / 2 };
+    }));
+    assert.equal(tiles.length, 3);
+    assert.ok(tiles.every(tile => Math.abs(tile.center - tiles[0].center) < 1));
+    assert.ok(tiles[0].right < tiles[1].left && tiles[1].right < tiles[2].left);
+
+    const cluster = widget('cluster');
+    await cluster.getByText('3/3 online', { exact: true }).waitFor();
+    for (const width of [621, desktop.width]) {
+      await page.setViewportSize({ width, height: desktop.height });
+      assert.ok((await cluster.boundingBox()).width <= 480);
+      const nodes = await cluster.locator('.wd-nodes > span').evaluateAll(items => items.map(item => {
+        const { top, right } = item.getBoundingClientRect();
+        return { top, right };
+      }));
+      assert.equal(nodes.length, 3);
+      const panel = await cluster.boundingBox();
+      assert.ok(nodes.every(node => node.top === nodes[0].top && node.right <= panel.x + panel.width));
+    }
+  } finally {
+    await dashboard(saved);
+    await page.setViewportSize(desktop);
+  }
+});
+
 test('all 16 widget types resize in the preview and after saving and reloading', async () => {
   const snapshot = {
     ...fresh,
