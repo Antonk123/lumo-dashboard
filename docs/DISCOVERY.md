@@ -4,6 +4,14 @@ Use **Discover → Import Homepage** with a local `services.yaml`, or connect an
 
 Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, no aliases). Only groups, names and HTTP(S) links are used. URL userinfo, query strings and fragments are excluded. Review hostnames and paths: if secrets are embedded in a name or path, do not import it. Treat supplied URLs as untrusted. Do not put credentials in any link or label. The logo picker uses 36 local [Simple Icons](https://simpleicons.org) marks. Names and trademarks belong to their owners. No logo CDN requests.
 
+## Editing an imported link
+
+You can change a shortcut's name and launch URL, for example from a local address to a reverse proxy. Discover remembers the original normalized URL as well as the current URL. The inbox, Suggested and Homepage review use the same matching rule. Names alone never match: separate ports and paths can represent distinct instances. Deleting the shortcut releases its original match.
+
+For shortcuts saved before this feature, edit the address while the old URL is still listed in the feed. Lumo cannot infer a link between two unrelated URLs after the original address has already been replaced. If the feed checks only the original endpoint, **Source:** labels its status. This is not a TLS or availability check of the new address. Editing a shortcut never changes the collector's targets.
+
+Layout 3 apps can include a `discoveryKey` (lowercase SHA-256 hex of the normalized original URL). It is a matching hint, not a credential. It is stored by shortcut ID inside the account's existing v3 layout, not in the legacy dashboard row. As with other v3-only settings, avoid editing during rollback: writing with an older image can discard the mapping.
+
 ## Optional operator feed
 
 Optional fields for the fresh administrator view only (same 512 KiB total snapshot limit):
