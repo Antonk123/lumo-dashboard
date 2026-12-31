@@ -35,6 +35,16 @@ docker compose exec -T lumo /lumo admin revoke USER
 
 For a standalone build, run `lumo admin grant USER` or `lumo admin revoke USER` as the server user with the same `DATA_DIR`. Granting access leaves other accounts alone. A changed role ends all sessions for that account. The last administrator cannot be revoked. Take a verified [backup](../docs/BACKUP.md) before changing roles. For volumes with multiple administrators, choose a [compatible Rust image](../docs/DELIVERY.md) for rollback.
 
+## Reset a forgotten password
+
+Administrators reset standard accounts in **Settings → Account**. For any account, including the last administrator, run this on the Docker host:
+
+```sh
+docker compose exec -T lumo /lumo admin reset-password USER
+```
+
+It prints a temporary password and ends all sessions for that account. Sign in and replace it in **Settings → Account**. The server keeps running and dashboards are not changed. For a standalone build, run `lumo admin reset-password USER` as the server user with the same `DATA_DIR`.
+
 ## Build and test
 
 On Unix, use Rust with the `wasm32-unknown-unknown` target. The installer reads the wasm-bindgen CLI version from `native/Cargo.lock`. Docker builds the browser bundle once on the build platform and embeds it in the server built for each target platform. Use Node for the test drivers and Chromium for the browser checks. The Docker suite supplies both.

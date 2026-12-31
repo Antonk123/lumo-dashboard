@@ -264,6 +264,11 @@ enum Route {
     Login,
     Logout,
     Users,
+    ResetPassword,
+    DeleteUser,
+    Account,
+    ChangePassword,
+    RevokeSessions,
     Metrics,
     Discovery,
     Dashboard,
@@ -282,6 +287,11 @@ impl Route {
             (&Method::POST, "/api/login") => Self::Login,
             (&Method::POST, "/api/logout") => Self::Logout,
             (&Method::POST, "/api/users") => Self::Users,
+            (&Method::POST, "/api/users/password") => Self::ResetPassword,
+            (&Method::POST, "/api/users/delete") => Self::DeleteUser,
+            (&Method::GET, "/api/account") => Self::Account,
+            (&Method::POST, "/api/account/password") => Self::ChangePassword,
+            (&Method::POST, "/api/account/sessions/revoke") => Self::RevokeSessions,
             (&Method::GET, "/api/metrics") => Self::Metrics,
             (&Method::GET, "/api/discovery") => Self::Discovery,
             (&Method::GET, "/api/dashboard") => Self::Dashboard,
@@ -457,6 +467,12 @@ async fn api_reply(
             .map(|mut limiter| limiter.check(peer, 16)),
         Route::Login => app
             .login_limit
+            .lock()
+            .ok()
+            .map(|mut limiter| limiter.check(peer, 8)),
+        // Guessing the current password from an open session is limited like sign-in.
+        Route::ChangePassword => app
+            .password_limit
             .lock()
             .ok()
             .map(|mut limiter| limiter.check(peer, 8)),

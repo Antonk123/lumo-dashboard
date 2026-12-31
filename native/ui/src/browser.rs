@@ -384,6 +384,28 @@ fn perform(model: Model, effect: Command) {
         Command::None => (),
         Command::Focus(selector) => dom::focus(selector),
         Command::Feed => sample(model, true),
+        Command::Account(focus) => {
+            if !focus.is_empty() {
+                dom::focus(focus);
+            }
+            let epoch = GENERATION.get();
+            spawn_local(async move {
+                let (status, body, _) = request("account", "GET", &Value::Null, "").await;
+                if epoch != GENERATION.get() {
+                    return;
+                }
+                if status == 401 {
+                    signed_out(model);
+                    return;
+                }
+                // A change in progress replies with newer details.
+                model.update(|a| {
+                    if !a.busy {
+                        a.account = if status == 200 { body } else { Value::Null };
+                    }
+                });
+            });
+        }
         Command::Open(url) => {
             if let Some(link) = safe_url(&url) {
                 let _ = window().open_with_url_and_target_and_features(
@@ -439,6 +461,7 @@ fn perform(model: Model, effect: Command) {
                 ),
                 Command::Logout => ("logout", "POST", json!({})),
                 Command::Create(fields) => ("users", "POST", fields.clone()),
+                Command::AccountChange(path, fields, _) => (*path, "POST", fields.clone()),
                 _ => unreachable!(),
             };
             model.update(|a| {
@@ -497,10 +520,17 @@ fn perform(model: Model, effect: Command) {
                         });
                         perform(model, model.try_update(attention::sync).unwrap());
                     }
-                    Command::Create(_) => model.update(|a| {
+                    Command::Create(_) => {
+                        model.update(|a| {
+                            a.busy = false;
+                            settings::done(a, "Account created. They can now sign in.");
+                        });
+                        perform(model, Command::Account(String::new()));
+                    }
+                    Command::AccountChange(_, _, notice) => model.update(|a| {
                         a.busy = false;
-                        a.show(if a.page == "settings" { "" } else { "Account" }, "");
-                        a.notice = "Account created. They can now sign in.".into()
+                        a.account = result;
+                        settings::done(a, notice);
                     }),
                     _ => {}
                 }

@@ -239,6 +239,34 @@ try {
     await btn('Create user').click(); await dlg('New user').waitFor();
     await fill('Username', 'member'); await fill('Password', pw); await btn('Create user', dlg('New user')).click();
     await p.getByText('Account created. They can now sign in.').waitFor();
+    // A separate cookie jar stands in for another browser.
+    const second = await browser.newContext();
+    const signIn = () => second.request.post(new URL('api/login', home).href, { headers: { 'x-lumo': '1' }, data: { username: 'alex', password: pw } });
+    assert.equal((await signIn()).status(), 200);
+    await sections.getByRole('button', { name: /^Account/ }).click();
+    await p.getByText('You are signed in to 1 other browser.').waitFor();
+    if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'account-desktop.png')});
+    await btn('Sign out other browsers').click();
+    await p.getByText('You are not signed in anywhere else.').waitFor();
+    assert.ok(await btn('Sign out other browsers').isDisabled());
+
+    const newPw = randomBytes(16).toString('hex');
+    await btn('Change password').click(); await dlg('Change password').waitFor();
+    await fill('Current password', 'not-the-password'); await fill('New password', newPw); await fill('Repeat new password', pw);
+    await btn('Save password').click(); await dlg('Change password').getByText('The new passwords do not match.').waitFor();
+    await fill('Repeat new password', newPw); await btn('Save password').click();
+    await dlg('Change password').getByText('The current password is incorrect.').waitFor();
+    assert.equal(await p.getByLabel('New password', { exact: true }).inputValue(), newPw, 'an error keeps the form');
+    if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'account-change.png')});
+    await fill('Current password', pw); await btn('Save password').click();
+    await p.getByText('Password changed. Other browsers have been signed out.').waitFor();
+    assert.equal((await signIn()).status(), 401);
+    await second.close();
+
+    const temporary = randomBytes(8).toString('hex');
+    await btn('Reset password for member').click(); await fill('Temporary password', temporary);
+    await btn('Reset password', dlg('Reset password')).click();
+    await p.getByText('Password reset. Share the new password with them privately.').waitFor();
     await p.setViewportSize({ width: 393, height: 852 });
     await btn('Settings').click(); await sections.getByRole('button', { name: /^Apps & groups/ }).waitFor();
     if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'settings-iphone.png')});
@@ -246,11 +274,24 @@ try {
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 393);
     await btn('All settings').click(); await sections.getByRole('button', { name: /^Account/ }).click();
     await btn('Sign out').click(); await heading('Sign in to Lumo.').waitFor();
-    await fill('Username','member'); await fill('Password',pw); await btn('Sign in').click();
+    await fill('Username','member'); await fill('Password',temporary); await btn('Sign in').click();
     await btn('Settings').click(); await sections.getByRole('button', { name: /^Apps & groups/ }).waitFor();
     assert.equal(await sections.getByRole('button', { name: /^Watchlist/ }).count(),0);
     await sections.getByRole('button', { name: /^Account/ }).click();
     assert.equal(await btn('Create user').count(),0);
+    assert.equal(await btn('Delete member').count(),0);
+    await btn('Sign out').click();
+    await fill('Username','alex'); await fill('Password',newPw); await btn('Sign in').click();
+    await btn('Settings').click(); await sections.getByRole('button', { name: /^Account/ }).click();
+    await btn('Delete member').waitFor();
+    if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'delete-row-phone.png')});
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 393);
+    await btn('Delete member').click(); await btn('Cancel', dlg('Delete user')).click();
+    await btn('Delete member').click();
+    if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'delete-phone.png')});
+    await btn('Delete user', dlg('Delete user')).click();
+    await p.getByText('Account deleted.').waitFor();
+    assert.equal(await btn('Delete member').count(), 0);
   }
   assert.deepEqual(errors, []);
   console.log(mode === '--draft' ? 'PASS cancelling delete preserves app draft'

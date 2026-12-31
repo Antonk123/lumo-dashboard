@@ -20,7 +20,8 @@ Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose 
 
 ## First launch
 
-Use the single-use code in `data/setup-code` from the server console to create the administrator. For Compose, read it privately on the Docker host using the command for your installation. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. There is no password recovery UI yet.
+Use the single-use code in `data/setup-code` from the server console to create the administrator. For Compose, read it privately on the Docker host using the command for your installation. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. 
+Everyone can change their own password and sign out other browsers in **Settings → Account**. Administrators can reset the password of a standard account or delete it there. Deleting an account also deletes its dashboard. If an administrator forgets theirs, [reset it from the host](native/README.md#reset-a-forgotten-password).
 
 The host operator can [grant or revoke administrator access](native/README.md#manage-administrators) for existing accounts.
 

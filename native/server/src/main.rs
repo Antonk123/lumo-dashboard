@@ -52,7 +52,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(())
         },
         "serve" if args.len()<=1=>{},
-        _=>return Err("Usage: lumo serve | doctor | admin grant USER | admin revoke USER | backup [create|verify|restore] | restore FILE | collect CONFIG DIR | hermes ...".into()),
+        _=>return Err("Usage: lumo serve | doctor | admin grant USER | admin revoke USER | admin reset-password USER | backup [create|verify|restore] | restore FILE | collect CONFIG DIR | hermes ...".into()),
     }
     let host = env_or("HOST", "127.0.0.1");
     let host = host
