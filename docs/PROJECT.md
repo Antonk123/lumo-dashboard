@@ -8,6 +8,8 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 ## Where things stand
 
+- HTTPS checks can report a TLS failure separately from an unreachable service. See [Discovery](DISCOVERY.md) for the optional feed field.
+
 - The optional Python collector supports current Plex sessions and small posters for administrators. [Enable explicitly](DISCOVERY.md#plex-session-details); the web server never connects to Plex.
 - Version `0.5.0-dev.3`. There is no numbered stable release yet; `latest` is the newest accepted build.
 - Shipped: accounts and per-user dashboards, groups, searchable and reorderable favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a [Watchlist](WIDGETS.md#needs-attention) that can follow Kuma monitor deletions, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.

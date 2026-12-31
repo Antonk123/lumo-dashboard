@@ -285,6 +285,9 @@ test('a renamed DNS shortcut remembers its discovered endpoint until deletion', 
   await f.feed([{ ...first, name: 'Renamed upstream' }, second, { ...service('Proxy', 'new', 'Proxy'), status: 'down' }]);
   await f.page.reload();
   assert.equal((await shortcut.locator('.app-status').innerText()).trim(), 'Not responding');
+  await f.feed([{ ...first, name: 'Renamed upstream' }, second, { ...service('Proxy', 'new', 'Proxy'), status: 'down', failure: 'tls' }]);
+  await f.page.reload();
+  await shortcut.getByText('TLS check failed', { exact: true }).waitFor({ timeout: 5000 });
   await button('Edit My queue').click();
   await f.button('Delete app').click();
   await f.button('Confirm deletion').click();
