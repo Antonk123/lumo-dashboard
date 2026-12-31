@@ -136,6 +136,7 @@ pub struct State {
     editing: Option<Value>,
     direct: bool,
     browse: bool,
+    preview: Option<&'static Widget>,
     focus_id: Option<String>,
 }
 
@@ -467,6 +468,15 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
     }
     let state = &mut a.studio;
     match e.name.as_str() {
+        "studio-preview" if state.browse && (state.admin || base(&e.id)) => {
+            state.preview = widget(&e.id);
+            return Effect::Focus(".studio [data-act=studio-return]".into());
+        }
+        "studio-return" => {
+            if let Some(item) = state.preview.take() {
+                return Effect::Focus(format!(".studio [data-act=studio-preview][data-id='{}']", item.kind));
+            }
+        }
         "studio-cancel" => a.show("", ""),
         "studio-save" => return Effect::Save(json!({ "cards": state.draft }), true),
         "studio-library" => {
@@ -485,6 +495,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                 && (state.admin || base(&e.id)) =>
         {
             let id = format!("w-{}", uid());
+            state.preview = None;
             state
                 .draft
                 .push(json!({ "id": id, "type": e.id, "size": "medium" }));
@@ -793,14 +804,15 @@ fn library(state: &State, full: bool) -> Markup {
             @for widget in LIBRARY.iter().filter(|widget| state.admin || base(widget.kind)) {
                 @let count = state.draft.iter().filter(|card| card["type"] == widget.kind).count();
                 @let detail = if count == 0 { widget.detail.into() } else { format!("{count} added · Add another") };
-                button type="button" disabled[full] aria-label=(format!("Add {}", widget.label))
-                    aria-description=(&detail) data-act="studio-add" data-id=(widget.kind) {
-                    span class="between" style=(format!("color:{}", widget.color)) {
-                        (icon(widget.icon))
-                        (icon("Plus"))
+                div class="ws-choice" {
+                    button type="button" aria-label=(format!("Preview {}", widget.label))
+                        aria-description=(&detail) data-act="studio-preview" data-id=(widget.kind) {
+                        span style=(format!("color:{}", widget.color)) { (icon(widget.icon)) }
+                        b { (widget.label) }
+                        small { (detail) }
                     }
-                    b { (widget.label) }
-                    small { (detail) }
+                    button type="button" disabled[full] aria-label=(format!("Add {}", widget.label))
+                        data-act="studio-add" data-id=(widget.kind) { (icon("Plus")) }
                 }
             }
         }
@@ -817,7 +829,9 @@ pub fn render(a: &App) -> Markup {
     };
     let full = state.draft.len() >= 32;
     // WidgetStudio keys the scrollable body by view. The browser patcher keys on data-panel.
-    let view = if state.editing.is_some() {
+    let view = if state.preview.is_some() {
+        "preview"
+    } else if state.editing.is_some() {
         "settings"
     } else if state.browse {
         "library"
@@ -828,7 +842,12 @@ pub fn render(a: &App) -> Markup {
         div class="studio" {
             div class="ws-body" data-panel=(view) {
                 fieldset disabled[a.busy] {
-                    @if let Some(card) = &state.editing {
+                    @if let Some(item) = state.preview {
+                        @let card = json!({"id":"library-preview", "type":item.kind, "size":"medium"});
+                        h3 { (item.label) " · Preview" }
+                        div class="ws-preview" inert { (crate::deck::preview(a, &card)) }
+                        (crate::deck::preview_detail(a, &card))
+                    } @else if let Some(card) = &state.editing {
                         (settings(a, card))
                     } @else {
                         div class="ws-options" {
@@ -841,6 +860,7 @@ pub fn render(a: &App) -> Markup {
                         }
                         @if full { p { "32 widget limit. Remove a widget to add another." } }
                         @if state.browse {
+                            p { "Select a name to preview or + to add." }
                             (library(state, full))
                         } @else {
                             p { "Up to six cards per page. Pinned cards stay visible." }
@@ -853,12 +873,18 @@ pub fn render(a: &App) -> Markup {
                 }
             }
             fieldset disabled[a.busy] class="between ws-actions" {
-                button type="button" data-act="studio-cancel" { "Cancel" }
-                @if let Some(card) = &state.editing {
+                @if let Some(item) = state.preview {
+                    button type="button" data-act="studio-return" { "Back to library" }
+                    button type="button" class="primary" disabled[full] data-act="studio-add" data-id=(item.kind)
+                        aria-label=(format!("Add {}", item.label)) { "Add widget" }
+                } @else {
+                    button type="button" data-act="studio-cancel" { "Cancel" }
+                }
+                @if state.preview.is_none() && let Some(card) = &state.editing {
                     button type="button" class="primary" disabled[!save_ready(card)] data-act="studio-apply" {
                         (if state.direct { "Save changes" } else { "Apply" })
                     }
-                } @else {
+                } @else if state.preview.is_none() {
                     button type="button" class="primary" data-act="studio-save" { "Save widgets" }
                 }
             }

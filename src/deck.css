@@ -892,3 +892,73 @@
     font-size: 12px;
   }
 }
+
+/* Four cards should never wrap 3 + 1. Keep the six-card page at 3 + 3. */
+.wd-cards[data-deck-live]:has(> :nth-child(4):last-child) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.wd-cards[data-deck-live]:has(> :nth-child(4):last-child) > .wd-tile {
+  width: 100%;
+  max-width: none;
+  aspect-ratio: auto;
+}
+@media (min-width: 980px) {
+  .wd-cards[data-deck-live]:has(> :nth-child(4):last-child) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (width > 620px) {
+  :is(.wd-cards, .wd-drives)[data-deck-square] .wd-body {
+    --tile-value: clamp(24px, 3vw, 29px);
+    --tile-title: 14px;
+  }
+  .wd-cards[data-deck-live]:has(> :nth-child(5):last-child) > .wd-tile {
+    flex-grow: 0;
+  }
+  .widget-deck:has(.wd-cards[data-deck-live] > :nth-child(4):last-child)
+    .wd-pinned:has(> .wd-storage + .wd-cluster:last-child):has(> .wd-storage:first-child) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+  }
+  .wd-pinned[data-deck-live]:has(> .wd-storage:first-child + .wd-cluster:last-child) > .wd-cluster {
+    max-width: 100%;
+    width: 100%;
+  }
+}
+@media (max-width: 979px) {
+  .widget-deck:has(.wd-cards[data-deck-live] > :nth-child(4):last-child)
+    .wd-pinned:has(> .wd-storage:first-child + .wd-cluster:last-child):has(.wd-drives > :nth-child(2)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 620px) {
+  .wd-cards[data-deck-live]:has(> :nth-child(4):last-child) .wd-body {
+    --tile-icon: 17px;
+    --tile-title: 13px;
+    --tile-value: 25px;
+    --tile-unit: 12px;
+    min-height: 110px;
+    padding: 9px 10px;
+    grid-template-rows: 30px 32px 18px;
+    text-align: left;
+  }
+  .wd-cards[data-deck-live]:has(> :nth-child(4):last-child) .wd-cap {
+    display: flex;
+    gap: 5px;
+    padding-right: 20px;
+  }
+  .wd-cards[data-deck-live]:has(> :nth-child(4):last-child) .wd-body > strong {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .wd-cards[data-deck-live]:has(> :nth-child(4):last-child) .wd-inline-note {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: 12px;
+  }
+}

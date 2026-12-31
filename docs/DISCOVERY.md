@@ -4,7 +4,21 @@ Use **Discover → Import Homepage** with a local `services.yaml`, or connect an
 
 Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, no aliases). Only groups, names and HTTP(S) links are used. URL userinfo, query strings and fragments are excluded. Review hostnames and paths: if secrets are embedded in a name or path, do not import it. Treat supplied URLs as untrusted. Do not put credentials in any link or label. The logo picker uses 36 local [Simple Icons](https://simpleicons.org) marks. Names and trademarks belong to their owners. No logo CDN requests.
 
+## Editing an imported link
+
+You can change a shortcut's name and launch URL, for example from a local address to a reverse proxy. Discover remembers the original normalized URL as well as the current URL. The inbox, Suggested and Homepage review use the same matching rule. Names alone never match: separate ports and paths can represent distinct instances. Deleting the shortcut releases its original match.
+
+For shortcuts saved before this feature, edit the address while the old URL is still listed in the feed. Lumo cannot infer a link between two unrelated URLs after the original address has already been replaced. If the feed checks only the original endpoint, **Source:** labels its status. This is not a TLS or availability check of the new address. Editing a shortcut never changes the collector's targets.
+
+Layout 3 apps can include a `discoveryKey` (lowercase SHA-256 hex of the normalized original URL). It is a matching hint, not a credential. It is stored by shortcut ID inside the account's existing v3 layout, not in the legacy dashboard row. As with other v3-only settings, avoid editing during rollback: writing with an older image can discard the mapping.
+
 ## Optional operator feed
+
+Optional fields for the fresh administrator view only (same 512 KiB total snapshot limit):
+
+- `resolvers`: up to eight records with unique `id`, a distinct display `name`, and integer `queries` and `blocked` counts for the same interval. Keep unavailable sources present with just their ID and name so totals remain unknown. Do not send client names or domains. Omit the field for legacy `stats.blockedPercent`.
+- `playback`: up to 12 **current** sessions. Supply reviewed `viewer` and `player` labels (64 characters each), `title` (200), `state` (`playing`, `paused`, `buffering`) and optionally `quality`, `decision` (32 each), `positionMs` and `durationMs`. Lengths are in UTF-16 code units. Use only if **all** administrators may see these fields. Never include these rows in history, logs, backups or questions. The default collector does not provide them.
+- Optional `poster` on a session: re-encode on the trusted operator as a small static WebP without metadata (single VP8 or VP8L chunk, up to 320 × 480, 12 KiB decoded file), then prefix standard padded base64 with `data:image/webp;base64,`. No remote URLs, paths or access tokens. Missing artwork does not suppress the session.
 
 No provider connection is required to run the app or tests. A separately managed, trusted operator can publish `discovery.json` in the data directory. Run the collector on a trusted operator host, outside the Lumo web container, using a reviewed executable or script. Do **not** put a Docker socket, API key, network scanner or service configuration inside the web container. Do not schedule automatic execution of code pulled from a development branch. Keep the local configuration outside version control. The example uses fictional names.
 
@@ -39,6 +53,14 @@ The Python collector can publish the same feed for the current Rust image and fo
 python3 tools/test_collector.py
 python3 tools/collector.py /protected/collector.local.json /protected/output
 ```
+
+### Plex session details
+
+Both collectors report only the count by default. For **all administrators** to see current viewers, titles, players and progress, install `tools/plex_playback.py` next to the reviewed Python collector and set `"playback": true` inside `providers.plex`. Set `"posters": true` there as well for artwork. Install a supported, patched Pillow build with WebP support on the operator host for that option. These options apply to the Python collector, not `lumo collect`.
+
+The operator reads `/status/sessions` and requests resized images only for numeric library references. Episodes use series art, then season art if no series reference exists. No episode stills. The total includes sessions beyond the first twelve; missing or invalid details and unavailable images are omitted. Only the current snapshot should contain this data: exclude it from backups, diagnostics and historical samples. Disable the options and publish a fresh count-only snapshot to remove details.
+
+### Delivering the snapshot
 
 Use a trusted output directory outside the web container that the web process cannot write to. Deliver the single generated file atomically as the app user, mode `0600`, to `/app/data/discovery.json`. Never publish the complete operator configuration. Run every 1–2 minutes. An alternative exporter must use the schema below with UTC milliseconds, at most 500 entries, 64 distinct disk options (three per card, see [Widgets](WIDGETS.md)) and 512 KiB in total.
 

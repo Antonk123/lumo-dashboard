@@ -988,6 +988,32 @@ test('discovery is admin-only and read-only; never forwards provider options or 
   await writeFile(file, ' '.repeat(524289));
   assert.equal((await read()).state, 'invalid');
 });
+test('active playback is fresh admin telemetry, not dashboard or Watchlist content', async t => {
+  const f = await fixture(t);
+  const admin = cookieOf(await f.setup());
+  const member = cookieOf(await f.send('login', await addMember(f, admin)));
+  const snapshot = {
+    version: 1, at: Date.now(), apps: [],
+    playback: [{ viewer: 'FixtureViewer', title: 'FixtureTitle', state: 'playing', player: 'TV' }],
+  };
+  const file = join(f.dir, 'discovery.json');
+  await writeFile(file, JSON.stringify(snapshot));
+  const response = await f.get('discovery', admin);
+  assert.deepEqual(response.json().playback, snapshot.playback);
+  assert.equal(response.headers['cache-control'], 'no-store');
+  denied(await f.get('discovery', member), 403);
+  denied(await f.get('discovery'), 401);
+  for (const endpoint of ['attention', 'dashboard?layout=3']) {
+    const view = await f.get(endpoint, admin);
+    assert.equal(view.statusCode, 200);
+    assert.doesNotMatch(view.body, /FixtureViewer|FixtureTitle/);
+  }
+  await writeFile(file, JSON.stringify({ ...snapshot, at: Date.now() - 400_000 }));
+  const expired = await f.get('discovery', admin);
+  assert.equal(expired.json().state, 'stale');
+  assert.doesNotMatch(expired.body, /FixtureViewer|FixtureTitle/);
+});
+
 test('integration widgets survive a restart and stale writes cannot replace a dashboard', async (t) => {
   const f = await fixture(t),
     cookie = cookieOf(await f.setup());

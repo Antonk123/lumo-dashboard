@@ -1,5 +1,7 @@
 use crate::*;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 use yaml_rust2::{
     Yaml, YamlLoader,
     parser::{Event, MarkedEventReceiver, Parser},
@@ -29,18 +31,52 @@ pub fn key_for(url: &str) -> String {
     url.strip_suffix('/').unwrap_or(&url).to_owned()
 }
 
+// Match only the normalized endpoint. Names and source labels can change,
+// and two services on the same host may differ only by port or path.
+pub fn fingerprint(key: &str) -> String {
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(key.as_bytes()) {
+        let _ = write!(hex, "{byte:02x}");
+    }
+    hex
+}
+
 fn known_urls(apps: &Value) -> HashSet<String> {
-    arr(apps)
-        .iter()
-        .map(|app| key_for(s(&app["url"])))
-        .collect()
+    let mut known = HashSet::new();
+    for app in arr(apps) {
+        known.insert(fingerprint(&key_for(s(&app["url"]))));
+        if let Some(key) = app["discoveryKey"].as_str() {
+            known.insert(key.to_owned());
+        }
+    }
+    known
+}
+
+pub fn origin_on_edit(a: &App, app: &Value, next_url: &str) -> Option<String> {
+    if let Some(key) = app["discoveryKey"].as_str() {
+        return Some(key.to_owned());
+    }
+    let old = key_for(s(&app["url"]));
+    if !a.admin() || old.is_empty() || old.contains(['?', '#']) || old == key_for(next_url) {
+        return None;
+    }
+    // Login can expose the editor before discovery arrives. Only a confirmed
+    // catalogue can rule out a legacy import before we replace its URL.
+    if confirmed(a)
+        && a.feed["state"] != "invalid"
+        && let Some(apps) = a.feed["apps"].as_array()
+        && apps.iter().all(|row| key_for(s(&row["url"])) != old)
+    {
+        return None;
+    }
+    Some(fingerprint(&old))
 }
 
 pub fn suggested(feed: &Value, apps: &Value) -> Vec<Value> {
     let known = known_urls(apps);
     arr(&feed["apps"])
         .iter()
-        .filter(|app| !known.contains(&key_for(s(&app["url"]))))
+        .filter(|app| !known.contains(&fingerprint(&key_for(s(&app["url"])))))
         .cloned()
         .collect()
 }
@@ -56,13 +92,13 @@ fn description(status: &str) -> &'static str {
     }
 }
 
-pub fn status_mark(status: &str, show_label: bool) -> Markup {
+pub fn status_mark(status: &str, show_label: bool, source: bool) -> Markup {
     let label = description(status);
     if show_label {
         html! {
             small.app-status {
                 span.signal data-status=(status) aria-hidden="true" {}
-                (label)
+                @if source { "Source: " } (label)
             }
         }
     } else {
@@ -301,7 +337,7 @@ fn review(a: &App) -> Review<'_> {
     let mut sources = vec![ALL];
     for app in pool {
         let key = key_for(s(&app["url"]));
-        if key.is_empty() || known.contains(&key) || unique.contains_key(&key) {
+        if key.is_empty() || known.contains(&fingerprint(&key)) || unique.contains_key(&key) {
             continue;
         }
         for source in arr(&app["sources"]).iter().filter_map(Value::as_str) {
@@ -438,7 +474,8 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                     let name = s(&app["name"]);
                     json!({
                         "name": name, "category": app["category"], "url": app["url"],
-                        "icon": guessed_icon(name), "description": "", "id": uid()
+                        "icon": guessed_icon(name), "description": "", "id": uid(),
+                        "discoveryKey": fingerprint(&key_for(s(&app["url"])))
                     })
                 }));
                 return Effect::Save(json!({"apps": apps}), true);
@@ -587,7 +624,7 @@ fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, current_feed: b
             span.details {
                 b { (name) }
                 small { (url) }
-                small { (status_mark(status, false)) (label) " · " (sources.join(" + ")) }
+                small { (status_mark(status, false, false)) (label) " · " (sources.join(" + ")) }
             }
             span.pick { (icon(if on { "Check" } else { "Plus" })) }
         }
@@ -810,6 +847,43 @@ mod tests {
         let apps = read_homepage(&text).unwrap();
         assert_eq!(apps.len(), 500);
         assert_eq!(apps[499]["name"], "Example 499");
+    }
+
+    #[test]
+    fn existing_shortcuts_keep_the_original_feed_key_across_multiple_edits() {
+        let mut a = panel();
+        a.data["apps"] = json!([{
+            "id":"one", "url":"HTTPS://PLEX.example.test:443", "name":"Old",
+            "icon":"globe", "category":"Tools", "description":""
+        }]);
+        for url in ["https://new.example.test/", "https://next.example.test/"] {
+            a.show("Edit app", "one");
+            let Effect::Save(change, true) = a.handle(&Action {
+                name: "edit-app-save".into(),
+                kind: "submit".into(),
+                fields: json!({"url": url, "name": "Renamed"}),
+                ..Action::default()
+            }) else {
+                panic!("expected app update");
+            };
+            a.data = change;
+            assert_eq!(a.data["apps"][0]["id"], "one");
+            assert_eq!(a.data["apps"][0]["url"], url);
+            assert_eq!(
+                suggested(&a.feed, &a.data["apps"]),
+                [a.feed["apps"][1].clone()]
+            );
+        }
+        a.show("Discover", "");
+        a.discover.homepage = true;
+        a.discover.files = arr(&a.feed["apps"]).to_vec();
+        assert_eq!(review(&a).all.len(), 1);
+        assert_eq!(review(&a).all[0].1["name"], "Build Queue");
+        let manual = json!({"url":"https://unrelated.example.test/", "name":"Plex"});
+        assert_eq!(
+            origin_on_edit(&a, &manual, "https://new.example.test/"),
+            None
+        );
     }
 
     #[test]

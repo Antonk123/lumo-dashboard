@@ -2,9 +2,8 @@ use crate::{auth::Auth, server::Failure};
 use axum::body::Bytes;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use sqlx::sqlite::SqliteTransactionManager;
-use sqlx::{Connection, Executor, Sqlite, SqliteConnection, SqlitePool, TransactionManager};
-use std::collections::{HashMap, HashSet, VecDeque};
+use sqlx::{Connection, Executor, Sqlite, SqliteConnection, SqlitePool};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ops::AsyncFnOnce;
 use std::sync::Arc;
 use tokio::sync::Mutex;
@@ -248,6 +247,7 @@ fn project(cards: &[Value]) -> Vec<Value> {
 struct CardLayout {
     cards: Vec<Value>,
     groups: Vec<Value>,
+    origins: BTreeMap<String, String>,
 }
 
 impl CardLayout {
@@ -259,10 +259,32 @@ impl CardLayout {
         let Value::Array(groups) = base.shift_remove("groups")? else {
             return None;
         };
-        Some(Self { cards, groups })
+        // Keep v0/v2 shortcuts unchanged. Only the v3 layout stores import provenance.
+        let mut origins = BTreeMap::new();
+        for app in base.get_mut("apps")?.as_array_mut()? {
+            if let Some(key) = app.as_object_mut()?.shift_remove("discoveryKey") {
+                let key = key.as_str()?;
+                if key.len() != 64 || !key.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+                    return None;
+                }
+                origins.insert(app["id"].as_str()?.to_owned(), key.to_owned());
+            }
+        }
+        Some(Self {
+            cards,
+            groups,
+            origins,
+        })
     }
 
     fn append(self, base: &mut Value) {
+        if let Some(apps) = base["apps"].as_array_mut() {
+            for app in apps {
+                if let Some(key) = app["id"].as_str().and_then(|id| self.origins.get(id)) {
+                    app["discoveryKey"] = json!(key);
+                }
+            }
+        }
         base["cards"] = Value::Array(self.cards);
         base["groups"] = Value::Array(self.groups);
     }
@@ -359,7 +381,13 @@ fn reconcile(base: &Value, saved: Option<CardLayout>, admin: bool) -> ApiResult<
             groups.push(group);
         }
     }
-    Ok(CardLayout { cards, groups })
+    let mut origins = saved.origins;
+    origins.retain(|id, _| ids.contains(id.as_str()));
+    Ok(CardLayout {
+        cards,
+        groups,
+        origins,
+    })
 }
 
 // The base object retains JSON member order, which is part of the existing ETag.
@@ -407,14 +435,17 @@ impl Dashboard {
                 .await?;
         }
         if let Some(layout) = &self.layout {
-            let data = json!({ "cards": layout.cards, "groups": layout.groups }).to_string();
+            let mut data = json!({ "cards": layout.cards, "groups": layout.groups });
+            if !layout.origins.is_empty() {
+                data["origins"] = json!(layout.origins);
+            }
             sqlx::query(
                 "INSERT INTO dashboard_layouts_v3 (user_id, data) VALUES (?, ?)
                  ON CONFLICT(user_id) DO UPDATE SET data = excluded.data
                  WHERE dashboard_layouts_v3.data <> excluded.data",
             )
             .bind(id)
-            .bind(data)
+            .bind(data.to_string())
             .execute(&mut *tx)
             .await?;
         }
@@ -460,7 +491,7 @@ fn encode(id: i64, doc: &Value) -> ApiResult<Response> {
     hash.update(b",");
     hash.update(&body);
     hash.update(b"]");
-    Ok((body, format!("\"{:x}\"", hash.finalize())))
+    Ok((body, format!("\"{}\"", crate::hex::lower(hash.finalize()))))
 }
 
 const MAX_CACHE_ENTRIES: usize = 256;
@@ -622,7 +653,8 @@ impl Dashboards {
         };
         if tx.commit().await.is_err() {
             // A failed commit consumes the transaction and queues its rollback on this connection.
-            if SqliteTransactionManager::rollback(&mut db).await.is_err() {
+            // The ping runs behind that rollback, so a connection still in a transaction is unusable.
+            if db.ping().await.is_err() || db.is_in_transaction() {
                 let _ = db.close().await;
             }
             return Err(INTERNAL);
@@ -716,6 +748,12 @@ async fn load<'a>(
             let groups = &saved["groups"];
             Ok(CardLayout {
                 cards: array(&saved["cards"])?.to_vec(),
+                origins: saved
+                    .get("origins")
+                    .map(|v| serde_json::from_value(v.clone()))
+                    .transpose()
+                    .map_err(|_| INTERNAL)?
+                    .unwrap_or_default(),
                 groups: if groups.is_null() {
                     Vec::new()
                 } else {

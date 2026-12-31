@@ -19,7 +19,7 @@ wasm="$CARGO_TARGET_DIR/wasm32-unknown-unknown/wasm/lumo_ui.wasm"
 bundle="lumo-$(hash_file "$wasm")-$(hash_file build.sh)"
 wasm-bindgen "$wasm" --target web --remove-name-section --remove-producers-section --out-dir "$stage" --out-name "$bundle" --no-typescript
 printf '\nawait __wbg_init();\n' >>"$stage/$bundle.js"
-for sheet in style groups discover studio attention deck settings; do
+for sheet in style groups discover studio attention deck insights settings; do
     cat "../src/$sheet.css" >>"$stage/site.css"
     printf '\n' >>"$stage/site.css"
 done

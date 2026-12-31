@@ -385,8 +385,63 @@ fn project_stats(input: &Value) -> Map<String, Value> {
     .collect()
 }
 
+// Small, static operator-generated thumbnails only. No URLs, metadata or animation.
+fn poster(input: &Value) -> Option<&str> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let uri = input.as_str()?;
+    let data = uri.strip_prefix("data:image/webp;base64,")?;
+    if data.len() > 16_384 { return None; }
+    let bytes = STANDARD.decode(data).ok()?;
+    let le = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+    if bytes.len() < 30 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WEBP"
+        || le(4) != bytes.len() - 8 || le(16).next_multiple_of(2) != bytes.len() - 20 {
+        return None;
+    }
+    let (width, height) = match &bytes[12..16] {
+        b"VP8 " if bytes[20] & 1 == 0 && bytes[23..26] == [0x9d, 1, 0x2a] =>
+            (le(26) & 0x3fff, (le(26) >> 16) & 0x3fff),
+        b"VP8L" if bytes[20] == 0x2f =>
+            (1 + (le(21) & 0x3fff), 1 + ((le(21) >> 14) & 0x3fff)),
+        _ => return None,
+    };
+    ((1..=320).contains(&width) && (1..=480).contains(&height)).then_some(uri)
+}
+
+fn project_session(row: &Value) -> Option<Value> {
+    let state = row["state"].as_str()?;
+    if !matches!(state, "playing" | "paused" | "buffering") { return None; }
+    let mut session = json!({
+        "viewer":text(&row["viewer"], 64)?, "title":text(&row["title"], 200)?,
+        "player":text(&row["player"], 64)?, "state":state
+    });
+    for key in ["quality", "decision"] {
+        if let Some(value) = text(&row[key], 32) { session[key] = json!(value); }
+    }
+    if let Some((pos, duration)) = nonnegative(&row["positionMs"]).zip(nonnegative(&row["durationMs"]))
+        .filter(|(p, d)| *d > 0 && p <= d) {
+        session["positionMs"] = json!(pos);
+        session["durationMs"] = json!(duration);
+    }
+    if let Some(image) = poster(&row["poster"]) { session["poster"] = json!(image); }
+    Some(session)
+}
+
+fn project_resolvers(input: &Value) -> Vec<Value> {
+    let projected = project_rows(input, 8, |row| {
+        let mut fields = Map::new();
+        if let Some((q, b)) = nonnegative(&row["queries"]).zip(nonnegative(&row["blocked"]))
+            .filter(|(queries, blocked)| blocked <= queries) {
+            fields.insert("queries".into(), json!(q));
+            fields.insert("blocked".into(), json!(b));
+        }
+        Some(fields)
+    });
+    // Dropping one invalid or duplicate source would silently skew the combined rate.
+    if projected.len() == rows(input).len() { projected } else { Vec::new() }
+}
+
 fn project_history(input: &Value) -> Map<String, Value> {
-    ["clients", "streams", "plays", "lights", "downloadMbps"]
+    ["clients", "streams", "plays", "lights", "downloadMbps", "uploadMbps"]
         .into_iter()
         .filter_map(|key| {
             let series = rows(&input[key]);
@@ -516,7 +571,7 @@ fn project_disks(input: &Value) -> Vec<Value> {
             let id = match disk.get("id") {
                 Some(value) => identifier(value).filter(|&id| id != "local")?.to_owned(),
                 None => {
-                    let digest = format!("{:x}", Sha256::digest(name.as_bytes()));
+                    let digest = crate::hex::lower(Sha256::digest(name.as_bytes()));
                     format!("vol-{}", &digest[..24])
                 }
             };
@@ -557,6 +612,12 @@ fn project_snapshot(data: &Value, now: u64, aliases: &HashSet<String>) -> Result
         .into();
         feed["stats"] = project_stats(&data["stats"]).into();
         feed["history"] = project_history(&data["history"]).into();
+        if let Some(resolvers) = data.get("resolvers") {
+            feed["resolvers"] = project_resolvers(resolvers).into();
+        }
+        if let Some(sessions) = data["playback"].as_array().filter(|v| v.len() <= 12) {
+            feed["playback"] = Value::Array(sessions.iter().filter_map(project_session).collect());
+        }
     }
 
     feed["sources"] = SOURCES
@@ -713,6 +774,26 @@ mod tests {
         }
         doc["apps"] = json!(vec![Value::Null; 501]);
         assert!(project_snapshot(&doc, NOW, &HashSet::new()).is_err());
+    }
+
+    #[test]
+    fn optional_widget_details_are_bounded_and_fresh_only() {
+        let mut doc = sample(NOW);
+        let poster = "data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA";
+        let session = json!({"viewer":"Example", "title":"Test", "player":"Web", "state":"playing", "poster":poster});
+        doc["playback"] = json!([session, {"viewer":"Test", "title":"Film", "player":"TV", "state":"paused", "poster":"https://example.test/never", "raw":"omit"}]);
+        doc["resolvers"] = json!([{"id":"a","name":"A","queries":0,"blocked":0}, {"id":"b","name":"B","queries":5,"blocked":6}]);
+        let data = project(&doc);
+        assert_eq!(data["playback"][0], session);
+        assert!(data["playback"][1].get("poster").is_none());
+        assert!(data["playback"][1].get("raw").is_none());
+        assert_eq!(data["resolvers"][0]["queries"], 0);
+        assert!(data["resolvers"][1].get("blocked").is_none());
+        doc["resolvers"][1]["id"] = json!("a");
+        assert_eq!(project(&doc)["resolvers"], json!([]));
+        doc["at"] = json!(NOW - MAX_SNAPSHOT_AGE - 1);
+        assert!(project(&doc).get("playback").is_none());
+        assert!(project(&doc).get("resolvers").is_none());
     }
 
     #[test]

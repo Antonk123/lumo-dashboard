@@ -4,11 +4,19 @@ Each account owns its shortcuts, groups and widget instances. Use **New group** 
 
 **Edit favorites** saves each change immediately. Search by app name, category, description or hostname. Pinned apps appear first in their dashboard order. The arrows move an app one position in the full list, even when search hides some pins.
 
-**Widgets** edits a draft. The library can add the same type multiple times. The dashboard shows up to six overview widgets per page. Use the arrows or swipe to change pages. **Cancel** discards your changes.
+**Widgets** edits a draft. In **Library**, select a name to preview the tile and details without adding it. Use **Back to library** to keep browsing or **+** to add a card. You can add the same type multiple times. The dashboard shows up to six overview widgets per page. Use the arrows or swipe to change pages. **Cancel** discards your changes.
 
 Cards adjust automatically to the space available. Narrow screens show up to three compact tiles per row with an icon, title and primary reading. Wider cards can also show supporting readings and charts. Open any card for its full details and settings. Previously saved size choices no longer affect the layout.
 
 Uptime Kuma drops trailing zeroes and shows `<100 %` when a reading below 100 would otherwise round up to full availability.
+
+## Reading widget details
+
+Network charts use actual samples in chronological order, not a speed test. A missing series has no trend line. Storage shows the margin above or below the free-space warning; online-node averages do not treat an unavailable node as zero. Docker and Backups use the two reported counters for their ratios. An empty sample is not a successful backup or a health check.
+
+The administrator's Plex view distinguishes active sessions from plays in the last day. Names, titles, local artwork and progress require an operator that supplies current sessions. Counts alone never identify a viewer. Missing session data is not the same as zero streams.
+
+When per-resolver counts are available, open Pi-hole and choose **All** or a named resolver. Each card keeps its selection until you reload or sign out. **All** divides the total blocked count by total queries. An incomplete source or no queries leaves the combined percentage unknown. Older feeds can still show their original percentage without a selector.
 
 ## Choose the volumes on a Storage card
 
@@ -26,7 +34,9 @@ If the optional [Hermes handoff](HERMES-HANDOFF.md) is installed, **Ask Hermes**
 
 ## Optional operator data
 
-All measurement fields below are optional extensions of the [discovery snapshot](DISCOVERY.md). Use a trusted local exporter; the application does not contact providers or need privileged mounts. The example Python collector exports the basic counters and volumes. The extended sources require an operator adapter. No credentials, URLs in labels, client names, personal sensor identifiers, monitor messages, titles or session records. Keep the **entire** feed under 512 KiB. An out-of-date feed loses its readings after five minutes. Omit a failed source instead of carrying old readings into a new snapshot.
+All measurement fields below are optional extensions of the [discovery snapshot](DISCOVERY.md). Use a trusted local exporter; the application does not contact providers or need privileged mounts. The example Python collector exports the basic counters and volumes. The extended sources require an operator adapter. Keep the **entire** feed under 512 KiB. An out-of-date feed loses its readings after five minutes. Omit a failed source instead of carrying old readings into a new snapshot.
+
+Never include credentials, URLs in labels, client names, personal sensor identifiers or monitor messages. Titles and current session records are allowed only in the [optional `playback` field](DISCOVERY.md#optional-operator-feed) of a fresh, admin-only snapshot, and only if all administrators may see them.
 
 * IDs: 1–64 ASCII letters, numbers, `_` or `-`. Use stable IDs, not list indices. Volume IDs must not use `local` (reserved for the app filesystem). Older volumes without IDs derive an ID from the name; renaming one changes its identity.
 * `disks`: at most 64 `{id,name,free,total}` entries in bytes, name up to 32 characters. A `volumes` entry in the Python configuration accepts `id`, `name` and `path`.
@@ -35,7 +45,7 @@ All measurement fields below are optional extensions of the [discovery snapshot]
 * Optional `monitorInventory` enables automatic watchlist cleanup. Send `{"complete":true,"ids":["m1","m2"]}` alongside `monitors`, using up to 1024 unique stable IDs from the same consistent read. Include **all** monitors, even paused ones, groups and those outside the telemetry limit. Omit the inventory on errors, partial access or overflow. A successful empty inventory with `monitors: []` removes every watched monitor. Stale snapshots, invalid inventories, rejected monitor rows and conflicts between measurements and inventory skip cleanup.
 * `sensors`: up to 128 `{id,name,value,unit}` records, finite numeric reading with short unit. Use an explicit allowlist. Cluster, node, sensor and monitor names are display labels up to 64 characters.
 * `stats`: optional numeric `running`, `stopped`, `downloadMbps`, `uploadMbps`, `latencyMs`, `blockedPercent`, `downloadBps` (bytes/second), `queued` (download jobs waiting to start), `temperatureC`, `backupOk`, `backupFailed`, `backupAt` (UTC milliseconds). Downloads does not assume zero when a source has not supplied a value. Successful jobs alone do not prove recoverability.
-* `history`: chronological arrays of 2–120 nonnegative readings for `clients`, `streams`, `lights`, `plays` and/or `downloadMbps`. Use evenly sampled values, resetting on gaps. No placeholder trend lines.
+* `history`: chronological arrays of 2–120 nonnegative readings for `clients`, `streams`, `lights`, `plays`, `downloadMbps` and/or `uploadMbps`. Use evenly sampled values, resetting on gaps. No placeholder trend lines.
 
 ## Upgrade and rollback
 

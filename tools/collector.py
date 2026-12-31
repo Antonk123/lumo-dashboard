@@ -174,7 +174,7 @@ def snapshot(apps, metrics, disks):
     }
 
 
-def request(cfg, path, headers):
+def request(cfg, path, headers, *, image=False):
     """Use operator-defined endpoints only. Never follow redirects with credentials."""
     import urllib3
 
@@ -199,7 +199,7 @@ def request(cfg, path, headers):
             "GET",
             base + path,
             headers=headers,
-            timeout=urllib3.Timeout(connect=3, read=8),
+            timeout=urllib3.Timeout(connect=3, read=3 if image else 8),
             retries=False,
             redirect=False,
             preload_content=False,
@@ -207,10 +207,15 @@ def request(cfg, path, headers):
         try:
             if response.status != 200:
                 raise ValueError("Provider not ready")
-            raw = response.read(32 * 1024 * 1024 + 1)
-            if len(raw) > 32 * 1024 * 1024:
+            limit = 98304 if image else 32 * 1024 * 1024
+            if image and response.headers.get("Content-Type", "").split(";")[0] not in (
+                "image/jpeg", "image/png", "image/webp"
+            ):
+                raise ValueError("Unexpected artwork type")
+            raw = response.read(limit + 1, decode_content=False) if image else response.read(limit + 1)
+            if len(raw) > limit:
                 raise ValueError("Provider response too large")
-            return json.loads(raw)
+            return raw if image else json.loads(raw)
         finally:
             response.close()
 
@@ -250,6 +255,15 @@ def provider(name, cfg, secret):
             "/status/sessions",
             {"Accept": "application/json", "X-Plex-Token": secret},
         )
+        if cfg.get("playback") is True:
+            from plex_playback import project, thumbnail
+
+            def artwork(path):
+                headers = {"Accept": "image/jpeg,image/png,image/webp", "X-Plex-Token": secret}
+                return thumbnail(request(cfg, path, headers, image=True))
+
+            fetch = artwork if cfg.get("posters") is True else None
+            return [], project(data["MediaContainer"], secret, fetch)
         return [], {"streams": data["MediaContainer"]["size"]}
     raise ValueError("Unknown provider")
 
@@ -311,7 +325,12 @@ def collect(config, secrets):
             }
         )
     check_urls(apps, config.get("check", []))
-    return snapshot(apps, metrics, disks)
+    data = snapshot(apps, metrics, disks)
+    if "playback" in metrics:
+        from plex_playback import attach
+
+        return attach(data, metrics)
+    return data
 
 
 def publish(directory, data):

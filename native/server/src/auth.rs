@@ -95,8 +95,8 @@ async fn password_hash(password: &str, salt: &[u8]) -> Result<[u8; 64], Failure>
     tokio::task::spawn_blocking(move || {
         // The blocking job holds its slot even if the request is cancelled.
         let _permit = permit;
-        // Match Node crypto.scrypt's N=32768, r=8, p=3 and key length.
-        let params = scrypt::Params::new(15, 8, 3, 64).map_err(|_| INTERNAL)?;
+        // Match Node crypto.scrypt's N=32768, r=8, p=3. The 64-byte key length is the output buffer.
+        let params = scrypt::Params::new(15, 8, 3).map_err(|_| INTERNAL)?;
         let mut key = [0; 64];
         scrypt::scrypt(password.as_bytes(), &salt, &params, &mut key).map_err(|_| INTERNAL)?;
         Ok(key)

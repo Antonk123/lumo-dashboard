@@ -192,6 +192,28 @@ test('invalid cards, options, or dashboard fields never replace the saved docume
   assert.deepEqual((await f.get()).json(), layout);
 });
 
+test('discovery keys survive restart and legacy writes without changing legacy shortcuts', async (t) => {
+  const f = await fixture(t);
+  const before = await f.get();
+  const layout = { ...before.json(), apps: [{ ...entry('one'), discoveryKey: 'a'.repeat(64) }] };
+  const saved = await f.put(layout, before.headers.etag);
+  assert.equal(saved.statusCode, 200);
+  await f.restart();
+  assert.deepEqual((await f.get()).json(), layout);
+  for (const discoveryKey of [null, true, 'https://example.test/', 'g'.repeat(64), 'a'.repeat(63)]) {
+    const invalid = { ...layout, apps: [{ ...entry('one'), discoveryKey }] };
+    assert.equal((await f.put(invalid, saved.headers.etag)).statusCode, 400);
+  }
+  const old = await f.get('dashboard?layout=2');
+  assert.deepEqual(old.json().apps, [entry('one')]);
+  assert.equal((await f.put(old.json(), old.headers.etag, 'dashboard?layout=2')).statusCode, 200);
+  assert.deepEqual((await f.get()).json().apps, layout.apps);
+  assert.equal((await f.put({ ...layout, apps: [] }, saved.headers.etag)).statusCode, 200);
+  const empty = await f.get();
+  assert.equal((await f.put({ ...empty.json(), apps: [entry('one')] }, empty.headers.etag)).statusCode, 200);
+  assert.deepEqual((await f.get()).json().apps, [entry('one')]);
+});
+
 test('groups accept existing app IDs longer than the card and group ID limit', async (t) => {
   const f = await fixture(t);
   const id = 'a'.repeat(65);
