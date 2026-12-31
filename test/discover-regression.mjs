@@ -98,6 +98,132 @@ async function fixture(t, apps = [plex, queue], { clock = false, sse = false } =
 }
 
 const shortcut = ({ name, category, url }) => ({ name, category, url });
+test('review before adding keeps the source distinct from a custom launch URL', async t => {
+  const first = { ...queue, url: 'http://192.0.2.10:8080/', status: 'unknown' };
+  const f = await fixture(t, [first, plex]);
+  await f.page.setViewportSize({ width: 393, height: 852 });
+  await f.button('Edit Build Queue').click();
+  await f.modal.getByText('No check configured', { exact: true }).waitFor();
+  await f.modal.getByLabel('App name').fill('My queue');
+  await f.modal.getByLabel('URL', { exact: true }).fill('https://new.example.test/');
+  await f.button('Save & add').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  assert.deepEqual(await f.readApps(), [{ ...shortcut(queue), name: 'My queue', url: 'https://new.example.test/' }]);
+  await f.page.reload();
+  await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await f.row(plex.name).waitFor();
+  assert.equal(await f.row(first.name).count(), 0);
+  await f.button('Edit Plex').click();
+  await f.button('Link to an existing app').click();
+  await f.button('Link My queue').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  assert.equal((await f.readApps())[0].url, 'https://new.example.test/');
+  await f.page.locator('article').getByText('Source: Responding').waitFor();
+  await f.page.getByRole('button', { name: 'Edit My queue' }).click();
+  await f.modal.getByLabel('Status source', { exact: true }).selectOption({ index: 0 });
+  await f.button('Save app').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await f.row(plex.name).waitFor();
+});
+
+test('a saved link with no check can use a checked source from the phone editor', async t => {
+  const first = { ...queue, status: 'unknown' };
+  const f = await fixture(t, [first, plex]);
+  await f.page.setViewportSize({ width: 320, height: 720 });
+  await f.row(first.name).click();
+  await f.apply(1);
+  const status = f.page.locator('article .app-status');
+  await status.filter({ hasText: 'No check configured' }).waitFor();
+  await f.page.getByRole('button', { name: 'Edit Build Queue', exact: true }).click();
+  const select = f.modal.getByLabel('Status source', { exact: true });
+  const value = await select.locator('option').filter({ hasText: plex.url }).getAttribute('value');
+  await select.selectOption(value);
+  assert.ok(await f.modal.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await f.button('Save app').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  await f.page.reload();
+  await status.filter({ hasText: 'Source: Responding' }).waitFor();
+  assert.deepEqual(await f.readApps(), [shortcut(first)]);
+});
+
+test('Homepage supports reviewing a custom URL before import without hiding feed rows', async t => {
+  const f = await fixture(t);
+  await f.button('Import Homepage').click();
+  await f.page.getByLabel('Homepage file').setInputFiles({
+    name: 'services.yaml', mimeType: 'application/yaml',
+    buffer: Buffer.from('- Tools:\n    - Reader:\n        href: http://192.0.2.15:8080/\n'),
+  });
+  await f.button('Edit Reader').click();
+  assert.equal(await f.button('Hide suggestion').count(), 0);
+  await f.modal.getByLabel('URL', { exact: true }).fill('https://reader.example.test/');
+  await f.button('Save & add').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  assert.deepEqual(await f.readApps(), [shortcut(service('Reader', 'reader', 'Homepage'))]);
+});
+
+test('hidden suggestions survive reload and can be restored without adding a shortcut', async t => {
+  const f = await fixture(t);
+  await f.button('Edit Plex').click();
+  await f.button('Hide suggestion').click();
+  await f.modal.waitFor({ state: 'hidden' });
+  await f.page.reload();
+  await f.page.locator('.inbox').getByText('1 new app', { exact: true }).waitFor();
+  await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+  await f.row(queue.name).waitFor();
+  assert.equal(await f.row(plex.name).count(), 0);
+  await f.button('Hidden').click();
+  await f.button('Restore Plex').click();
+  await f.button('Suggested').click();
+  await f.row(plex.name).waitFor();
+  assert.deepEqual(await f.readApps(), []);
+});
+
+for (const action of ['Save & add', 'Hide suggestion', 'Link Build Queue']) {
+  test(`pending review PUT shows saving without a stale warning: ${action}`, async (t) => {
+    const f = await fixture(t);
+    const linking = action === 'Link Build Queue';
+    if (linking) {
+      await f.row(queue.name).click();
+      await f.apply(1);
+      await f.page.getByRole('button', { name: 'Discover', exact: true }).click();
+    }
+    await f.button('Edit Plex').click();
+    if (linking) await f.button('Link to an existing app').click();
+    const release = Promise.withResolvers();
+    await f.page.route((url) => url.pathname + url.search === endpoint, async (route) => {
+      if (route.request().method() === 'PUT') await release.promise;
+      await route.continue();
+    });
+    try {
+      await Promise.all([
+        f.page.waitForRequest(req => req.method() === 'PUT' && req.url().endsWith(endpoint)),
+        f.button(action).click(),
+      ]);
+      assert.equal(await f.button(linking ? 'Back to review' : 'Back to Discover').isDisabled(), true);
+      assert.doesNotMatch(await f.modal.innerText(), /Suggestion changed|Refresh and review/);
+      assert.equal(await f.modal.getByRole('alert').count(), 0);
+      await f.modal.getByRole('status').filter({ hasText: 'Saving' }).waitFor();
+      assert.equal(await f.button(action).and(f.modal.locator(':enabled')).count(), 0);
+    } finally {
+      release.resolve();
+    }
+    await f.modal.waitFor({ state: 'hidden' });
+    assert.equal(f.writes.length, linking ? 2 : 1);
+  });
+}
+
+test('an upstream change blocks an open draft and never silently adds a different app', async t => {
+  const f = await fixture(t, [queue, plex], { sse: true });
+  await f.button('Edit Build Queue').click();
+  await Promise.all([f.page.waitForResponse(r => r.url().endsWith('/api/discovery')), f.feed([plex])]);
+  await f.button('Save & add').waitFor();
+  await f.modal.getByText('Suggestion changed. Go back and review it again.').waitFor();
+  assert.equal(await f.button('Save & add').isDisabled(), true);
+  assert.equal(f.writes.length, 0);
+  await f.button('Back to Discover').click();
+  await f.row(plex.name).waitFor();
+});
 const pressed = (locator) => locator.getAttribute('aria-pressed');
 
 async function attemptHiddenAdd(f, count) {
@@ -168,10 +294,7 @@ test('a renamed DNS shortcut remembers its discovered endpoint until deletion', 
   assert.equal(await f.row(second.name).count(), 1);
 });
 
-test('a legacy edit before the first discovery response after login keeps the original match', async (t) => {
-  const f = await fixture(t);
-  const { page } = f;
-  const button = (name) => page.getByRole('button', { name, exact: true });
+async function seedLegacyQueue(page) {
   const api = new URL(endpoint, page.url()).href;
   const current = await page.request.get(api);
   const seeded = await page.request.put(api, {
@@ -182,6 +305,44 @@ test('a legacy edit before the first discovery response after login keeps the or
     },
   });
   assert.equal(seeded.status(), 200);
+  return api;
+}
+
+for (const clear of [false, true]) {
+  test(`legacy URL edit shows the inferred source and saves ${clear ? 'launch only when cleared' : 'that source by default'}`, async (t) => {
+    const f = await fixture(t);
+    const api = await seedLegacyQueue(f.page);
+    await f.page.reload();
+    await f.page.getByRole('button', { name: `Edit ${queue.name}`, exact: true }).click();
+    const url = f.modal.getByLabel('URL', { exact: true });
+    const source = f.modal.getByLabel('Status source', { exact: true });
+    const key = await source.locator('option').filter({ hasText: queue.url }).getAttribute('value');
+    assert.ok(key);
+    assert.equal(await source.inputValue(), '');
+    await url.fill(portal.url);
+    assert.equal(await source.inputValue(), key);
+    await url.fill(`${queue.url}\u00a0`);
+    assert.equal(await source.inputValue(), '', 'trimming restores the original endpoint');
+    await url.fill(portal.url);
+    assert.equal(await source.inputValue(), key);
+    if (clear) {
+      await source.selectOption({ label: 'Launch URL only' });
+      await url.fill(`${portal.url}app`);
+      assert.equal(await source.inputValue(), '');
+    }
+    await f.button('Save app').click();
+    await f.modal.waitFor({ state: 'hidden' });
+    const [saved] = (await (await f.page.request.get(api)).json()).apps;
+    assert.equal(saved.url, clear ? `${portal.url}app` : portal.url);
+    assert.equal(saved.discoveryKey, clear ? undefined : key);
+  });
+}
+
+test('a legacy edit before the first discovery response after login keeps the original match', async (t) => {
+  const f = await fixture(t);
+  const { page } = f;
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await seedLegacyQueue(page);
   await f.button('Close').click();
   await button('Account').click();
   await f.button('Sign out').click();

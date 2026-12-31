@@ -133,6 +133,7 @@ impl App {
                         @match self.panel.as_str(){
                             "Widgets" => (studio::render(self)),
                             "Discover" => (discover::render(self)),
+                            "Link existing app" => (discover::link_panel(self)),
                             "Account"|"New user"|"System" => (settings::panel(self)),
                             _ => (editors::render(self)),
                         }

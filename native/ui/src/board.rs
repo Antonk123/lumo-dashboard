@@ -208,9 +208,13 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
                         }
                     }
                     @if a.admin() {
-                        @let direct = statuses.get(&fingerprint(&key_for(raw_url)));
-                        @let source = statuses.get(s(&app["discoveryKey"]));
-                        (status_mark(direct.or(source).copied().unwrap_or("unknown"), true, direct.is_none() && source.is_some()))
+                        @let target = fingerprint(&key_for(raw_url));
+                        @let direct = statuses.get(&target).copied();
+                        @let key = s(&app["discoveryKey"]);
+                        @let linked = statuses.get(key).copied().filter(|_| key != target);
+                        @let checked = direct.filter(|status| *status != "unknown");
+                        @let fallback = if a.feed_failed || !fresh(&a.feed) { "unavailable" } else { "unknown" };
+                        (status_mark(checked.or(linked).unwrap_or(fallback), true, checked.is_none() && linked.is_some()))
                     }
                 }
             }
@@ -519,7 +523,7 @@ pub fn render(a: &App) -> Markup {
                         div class="clock" { div { (time) } p { (date) } }
                         (crate::deck::render(a))
                         @let waiting = if a.admin() && !a.feed_failed {
-                            suggested(&a.feed, &a.data["apps"]).len()
+                            suggested(&a.feed, &a.data).len()
                         } else { 0 };
                         @if waiting > 0 {
                             button class="inbox" data-act="board-show" data-id="Discover" {

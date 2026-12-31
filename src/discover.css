@@ -185,6 +185,48 @@ article .app-status {
   gap: 6px;
   max-height: 42svh;
 }
+.discover-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  padding-block: 4px;
+  border-bottom: 1px solid var(--line);
+}
+.discover-row > button:not(.candidate),
+.source-note button {
+  min-height: 44px;
+  padding: 6px 10px;
+  color: var(--focus);
+  background: var(--tint);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+.source-note {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--tint);
+  overflow-wrap: anywhere;
+}
+.source-note label,
+.source-note select {
+  width: 100%;
+  min-width: 0;
+}
+.source-note select {
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-height: 44px;
+  padding-inline: 8px;
+  text-overflow: ellipsis;
+}
 .candidate {
   justify-content: flex-start;
   text-align: left;
@@ -292,6 +334,10 @@ article .app-status {
   }
   .tabs button {
     min-height: 37px;
+    flex: auto;
+    font-size: 13px;
+    padding-inline: 4px;
+    white-space: normal;
   }
   .feed-info b {
     font-size: 16px;

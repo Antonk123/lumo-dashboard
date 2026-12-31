@@ -25,7 +25,7 @@ async function fixture(t) {
   const send = (url, payload, headers = {}, localAddress) =>
     app.request({
       localAddress,
-      method: ['dashboard', 'attention'].includes(url) ? 'PUT' : 'POST',
+      method: ['dashboard', 'attention'].includes(url.split('?')[0]) ? 'PUT' : 'POST',
       url: '/api/' + url,
       payload,
       headers: { host: 'lumo.example', 'x-lumo': '1', 'content-type': 'application/json', ...headers },
@@ -847,6 +847,55 @@ test('private dashboard reads and writes survive restart without affecting other
   const light = { ...defaults, widgets: [], theme: 'light' };
   assert.deepEqual((await f.send('dashboard', light, { cookie: admin })).json(), light);
   assert.deepEqual((await f.get('dashboard', cookie)).json(), dashboard);
+});
+
+test('hiddenDiscovery stays in layout 3 across restart and older saves until explicitly cleared', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const path = 'dashboard?layout=3';
+  const read = () => f.get(path, cookie);
+  const save = (doc, current) => f.send(path, doc, { cookie, 'if-match': current.headers.etag });
+  const initial = await read();
+  assert.ok(!('hiddenDiscovery' in initial.json()));
+  const hiddenDiscovery = ['f'.repeat(64), '0'.repeat(64)];
+  const saved = await save({ ...initial.json(), hiddenDiscovery }, initial);
+  assert.equal(saved.statusCode, 200);
+  assert.deepEqual(saved.json().hiddenDiscovery, hiddenDiscovery);
+  assert.notEqual(saved.headers.etag, initial.headers.etag);
+  denied(await save(initial.json(), initial), 412);
+  await f.restart();
+  assert.equal((await read()).headers.etag, saved.headers.etag);
+  for (const endpoint of ['dashboard', 'dashboard?layout=2']) {
+    const old = await f.get(endpoint, cookie);
+    assert.ok(!('hiddenDiscovery' in old.json()));
+    const headers = { cookie, 'if-match': old.headers.etag };
+    denied(await f.send(endpoint, { ...old.json(), hiddenDiscovery }, headers), 400);
+    const changed = { ...old.json(), theme: old.json().theme === 'dark' ? 'light' : 'dark' };
+    assert.deepEqual((await f.send(endpoint, changed, headers)).json(), changed);
+    assert.deepEqual((await read()).json().hiddenDiscovery, hiddenDiscovery);
+  }
+  const older = await save(initial.json(), await read());
+  assert.deepEqual(older.json().hiddenDiscovery, hiddenDiscovery);
+  const cleared = await save({ ...older.json(), hiddenDiscovery: [] }, older);
+  assert.equal(cleared.statusCode, 200);
+  assert.deepEqual((await read()).json(), initial.json());
+});
+
+test('hiddenDiscovery accepts at most 512 distinct lowercase endpoint fingerprints from admins only', async t => {
+  const f = await fixture(t), cookie = cookieOf(await f.setup());
+  const path = 'dashboard?layout=3';
+  const member = cookieOf(await f.send('login', await addMember(f, cookie)));
+  const other = await f.get(path, member);
+  const keys = Array.from({ length: 512 }, (_, i) => i.toString(16).padStart(64, '0'));
+  denied(await f.send(path, { ...other.json(), hiddenDiscovery: keys }, { cookie: member, 'if-match': other.headers.etag }), 403);
+  const initial = await f.get(path, cookie);
+  const saved = await f.send(path, { ...initial.json(), hiddenDiscovery: keys }, { cookie, 'if-match': initial.headers.etag });
+  assert.equal(saved.statusCode, 200);
+  for (const hiddenDiscovery of [null, {}, keys[0], [1], [null], ['a'.repeat(63)], ['a'.repeat(65)],
+    ['A'.repeat(64)], ['g'.repeat(64)], [keys[0], keys[0]], [...keys, 'f'.repeat(64)]]) {
+    denied(await f.send(path, { ...initial.json(), hiddenDiscovery }, { cookie, 'if-match': saved.headers.etag }), 400);
+  }
+  assert.deepEqual((await f.get(path, cookie)).json().hiddenDiscovery, keys);
+  assert.deepEqual((await f.get(path, member)).json(), other.json());
 });
 
 test('invalid dashboard shapes, duplicates and out-of-range fields never overwrite saved state', async (t) => {
