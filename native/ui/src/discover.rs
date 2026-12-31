@@ -93,6 +93,7 @@ pub(super) fn description(status: &str) -> &'static str {
     match status {
         "up" => "Responding",
         "down" => "Not responding",
+        "tls" => "TLS check failed",
         "protected" => "Sign-in required",
         "running" => "Container running",
         "stopped" => "Container stopped",

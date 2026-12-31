@@ -63,6 +63,9 @@
 .signal[data-status='protected'] {
   background: #649fef;
 }
+.signal[data-status='tls'] {
+  background: #e5a436;
+}
 .signal:is([data-status='down'], [data-status='stopped']) {
   background: #ee766c;
 }
