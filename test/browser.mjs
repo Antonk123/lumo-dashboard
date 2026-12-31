@@ -310,7 +310,57 @@ try {
   await button('Add app');
   await p.getByLabel('App name').fill('Sonarr');
   await p.locator('.brand-search [data-brand=sonarr]').waitFor();
+  await fill('App name', 'WUD');
+  await p.locator('.brand-search [data-brand=whatsupdocker]').waitFor();
+  await fill('Find logo', 'WUD');
+  await button("Logo What's Up Docker");
+  await fill('App name', 'Prowlarr');
+  await p.locator('.brand-search [data-brand=whatsupdocker]').waitFor();
   await button('Close');
+
+  // Load saved pre-logo shortcuts through the real API, including generic overrides.
+  const logos = [
+    ['Filebrowser', 'globe', 'filebrowser'], ["What's Up Docker", 'globe', 'whatsupdocker'],
+    ['Prowlarr', 'globe', 'prowlarr'], ['Speedtest', 'network', 'openspeedtest'],
+    ['Scrypted', 'globe', 'scrypted'], ['Seerr', 'globe', 'seerr'], ['Tautulli', 'film', 'tautulli'],
+  ];
+  assert.equal(await p.evaluate(async (logos) => {
+    const url = '/api/dashboard?layout=3';
+    const current = await fetch(url);
+    const dashboard = await current.json();
+    dashboard.apps = logos.map(([name, icon, id]) => ({
+      id, name, icon, url: `https://${id}.example.test/`, description: '', category: 'Media',
+    }));
+    dashboard.favorites = ['prowlarr'];
+    dashboard.groups = [];
+    return (await fetch(url, {
+      method: 'PUT', body: JSON.stringify(dashboard),
+      headers: { 'Content-Type': 'application/json', 'X-Lumo': '1', 'If-Match': current.headers.get('etag') },
+    })).status;
+  }, logos), 200);
+  await p.reload();
+  await p.locator('.dock [data-brand=prowlarr]').waitFor();
+  for (const [, , id] of logos) {
+    const image = p.locator(`article [data-brand="${id}"] img`);
+    await image.evaluate(img => img.decode());
+    assert.ok(await image.evaluate(img => img.width > 0 && img.width <= img.parentElement.clientWidth));
+  }
+  await shot('shortcut-logos');
+  await p.setViewportSize({ width: 320, height: 720 });
+  for (const toggle of ['List view', 'Grid view']) {
+    await button(toggle);
+    assert.ok(await p.locator('.catalog article').evaluateAll(cards =>
+      cards.every(card => card.getBoundingClientRect().right <= innerWidth)));
+  }
+  await p.setViewportSize({ width: 1440, height: 950 });
+  await button('Edit Prowlarr');
+  await p.locator('.brand-search [data-brand=prowlarr]').waitFor();
+  await button('Icon globe');
+  await button('Save app');
+  await p.locator('dialog').waitFor({ state: 'hidden' });
+  await p.reload();
+  await p.locator('.dock .symbol.color-0').waitFor();
+  assert.equal(await p.locator('article [data-brand=prowlarr]').count(), 0);
   // Populate a long catalogue on this disposable profile to exercise real scrolling and saves.
   const longName = 'Photo archive for the whole extended family';
   assert.equal(await p.evaluate(async (name) => {

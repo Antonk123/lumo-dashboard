@@ -1,0 +1,7 @@
+filebrowser|Filebrowser|globe
+whatsupdocker|What's Up Docker|globe
+prowlarr|Prowlarr|globe
+openspeedtest|OpenSpeedTest|network
+scrypted|Scrypted|globe
+seerr|Seerr|globe
+tautulli|Tautulli|film

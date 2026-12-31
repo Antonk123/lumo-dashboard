@@ -9,6 +9,17 @@
   width: 62%;
   height: 62%;
 }
+.symbol.app-logo {
+  background-color: #222c40;
+  grid-template: 100% / 100%;
+  overflow: hidden;
+}
+.app-logo img {
+  display: block;
+  width: 84%;
+  height: 84%;
+  object-fit: contain;
+}
 .brand-search,
 .inbox,
 .tabs,

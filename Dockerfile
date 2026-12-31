@@ -21,7 +21,7 @@ COPY src src
 # Refresh workspace entry points inside the locked build, keeping dependencies cached.
 RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
     --mount=type=cache,id=lumo-native-build,target=/target,sharing=locked \
-    touch native/core/src/lib.rs native/ui/src/lib.rs && \
+    touch native/core/src/lib.rs native/ui/build.rs native/ui/src/lib.rs && \
     CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=4 sh native/build.sh --web-only
 
 FROM rust:1-alpine AS build
@@ -33,7 +33,7 @@ WORKDIR /work/native
 ARG TARGETARCH
 RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
     --mount=type=cache,id=lumo-native-server-${TARGETARCH},target=/target,sharing=locked \
-    touch core/src/lib.rs ui/src/lib.rs server/build.rs server/src/main.rs && \
+    touch core/src/lib.rs ui/build.rs ui/src/lib.rs server/build.rs server/src/main.rs && \
     CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=4 cargo build --locked --release -p lumo-server && \
     cp /target/release/lumo /lumo
 
@@ -41,7 +41,7 @@ RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
 FROM build AS unit
 RUN --mount=type=cache,id=lumo-native-reg,target=/usr/local/cargo/registry \
     --mount=type=cache,id=lumo-native-server-${TARGETARCH},target=/target,sharing=locked \
-    touch core/src/lib.rs ui/src/lib.rs server/build.rs server/src/main.rs && \
+    touch core/src/lib.rs ui/build.rs ui/src/lib.rs server/build.rs server/src/main.rs && \
     CARGO_TARGET_DIR=/target CARGO_BUILD_JOBS=4 cargo test --locked --workspace --release
 
 FROM alpine:3.25

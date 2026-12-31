@@ -20,6 +20,12 @@ The default is `lumo serve`. The usual `DATA_DIR`, `HOST`, `PORT`, `LUMO_LABEL` 
 
 Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web container with the [provider configuration](../docs/DISCOVERY.md) and a writable snapshot directory. Run `lumo hermes` separately to see the required spool, journal and worker arguments. Follow [the handoff protocol](../docs/HERMES-HANDOFF.md). The worker is optional. Update the optional Python [delivery updater](../docs/DELIVERY.md) before switching from the Node image.
 
+## Shortcut logos
+
+The shortcut picker and Discover use local assets. Names ignore punctuation, spaces and case. A matching existing shortcut with the globe or its listed placeholder shows the new logo. Older dashboards did not distinguish an explicitly chosen placeholder from a default. Select that symbol again and save to keep it. Other icon choices stay in place.
+
+For a private build, add trusted, self-contained SVGs in the ignored directory `native/ui/logos/local/` and a `catalog.txt` in the same directory. Use one line per file, for example `exampleapp|Example App|graph` with `exampleapp.svg`. Use a unique lowercase alphanumeric slug matching the normalized title, and a symbol from `ICONS` for the legacy placeholder. Rebuild the client and server together. The catalog and files are public to anyone who can reach that build. Keep private builds and their build caches out of public registries.
+
 ## Manage administrators
 
 On the Docker host, use the running Rust image after it has opened the database. Replace `USER` with an existing username.

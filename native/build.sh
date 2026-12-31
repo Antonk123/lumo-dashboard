@@ -27,6 +27,14 @@ style="style-$(hash_file "$stage/site.css")"
 mkdir -p web/assets
 rm -f web/assets/lumo-*.js web/assets/lumo-*_bg.wasm web/assets/style-*.css
 cp -R ../public/. web/
+rm -f web/logo-*.svg
+for catalog in ui/logos/catalog.txt ui/logos/local/catalog.txt; do
+    [ -f "$catalog" ] || continue
+    while IFS='|' read -r slug rest || [ -n "$slug" ]; do
+        [ -n "$slug" ] || continue
+        cp "${catalog%/*}/$slug.svg" "web/logo-$slug.svg"
+    done < "$catalog"
+done
 cp "$stage/$bundle.js" "$stage/${bundle}_bg.wasm" web/assets/
 cp "$stage/site.css" "web/assets/$style.css"
 sed -e "s/@bundle@/$bundle/g" -e "s/@style@/$style/g" index.html >web/index.html

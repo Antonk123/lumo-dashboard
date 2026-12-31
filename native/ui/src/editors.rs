@@ -1,4 +1,4 @@
-use crate::library::{BRANDS, ICONS, guess};
+use crate::library::{ICONS, brands, guess};
 use crate::*;
 use maud::{Markup, html};
 use std::collections::HashSet;
@@ -72,9 +72,7 @@ pub fn init(a: &mut App) {
                 if let Some(category) = app["category"].as_str().filter(|v| !v.is_empty()) {
                     state.category = category.to_owned();
                 }
-                if let Some(icon) = app["icon"].as_str().filter(|v| !v.is_empty()) {
-                    state.icon = icon.to_owned();
-                }
+                state.icon = library::app_icon(app).to_owned();
                 state.manual_icon = true;
             }
         }
@@ -210,7 +208,7 @@ fn render_favorites(a: &App) -> Markup {
                         @if let Some(index) = index {
                             span.pin-number { (index + 1) }
                         }
-                        (symbol(s(&app["icon"])))
+                        (symbol(library::app_icon(app)))
                         b { (name) }
                         (icon(if index.is_some() { "Check" } else { "Plus" }))
                     }
@@ -384,7 +382,11 @@ fn handle_app(a: &mut App, e: &Action) -> Effect {
         ("input", "edit-app-category") => a.editors.category.clone_from(&e.value),
         ("input", "edit-app-description") => a.editors.description.clone_from(&e.value),
         ("input", "edit-brand-filter") => a.editors.brand_query.clone_from(&e.value),
-        ("click", "edit-app-icon") if BRANDS.iter().chain(ICONS).any(|(key, _)| *key == e.id) => {
+        ("click", "edit-app-icon")
+            if brands()
+                .chain(ICONS.iter().copied())
+                .any(|(key, _)| key == e.id) =>
+        {
             a.editors.icon.clone_from(&e.id);
             a.editors.manual_icon = true;
         }
@@ -459,7 +461,7 @@ fn save_app(a: &mut App, fields: &Value) -> Effect {
     let id = existing.map_or_else(uid, |app| s(&app["id"]).to_owned());
     let mut next = json!({
         "id": id, "name": a.editors.name.trim(), "url": url, "category": a.editors.category.trim(),
-        "description": a.editors.description.trim(), "icon": a.editors.icon,
+        "description": a.editors.description.trim(), "icon": library::save_icon(&a.editors.name, &a.editors.icon),
     });
     if let Some(key) = origin {
         next["discoveryKey"] = json!(key);
@@ -648,8 +650,8 @@ fn render_app(a: &App) -> Markup {
                         placeholder="Find a logo, e.g. Plex" data-act="edit-brand-filter";
                 }
                 div.picker.logos {
-                    @for &(key, title) in BRANDS {
-                        @let alias = if key == "brand-ubiquiti" { "UniFi" } else { "" };
+                    @for (key, title) in brands() {
+                        @let alias = library::aliases(key);
                         @if format!("{title} {key} {alias}").to_lowercase().contains(&brand_query) {
                             button type="button" title=(title) aria-label=(format!("Logo {title}"))
                                 aria-pressed=((state.icon == key).to_string()) data-act="edit-app-icon" data-id=(key) {
@@ -704,7 +706,7 @@ fn render_search(a: &App) -> Markup {
             }
             @for app in &apps {
                 a.result href=[safe_url(s(&app["url"]))] target="_blank" rel="noopener noreferrer" {
-                    (symbol(s(&app["icon"])))
+                    (symbol(library::app_icon(app)))
                     b { (s(&app["name"])) }
                     small { (s(&app["category"])) }
                     (icon("ArrowUpRight"))
