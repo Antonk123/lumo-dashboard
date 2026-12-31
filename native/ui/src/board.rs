@@ -169,7 +169,7 @@ pub fn settings_app_row(a: &App, app: &Value) -> Markup {
     html! {
         div class="settings-app" {
             div class="settings-app-summary" {
-                (symbol(s(&app["icon"])))
+                (symbol(library::app_icon(app)))
                 div {
                     strong { (name) }
                     small { (url_hostname(s(&app["url"]))) " · " (s(&app["category"])) }
@@ -197,7 +197,7 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
     html! {
         article {
             a href=[safe_url(raw_url)] target="_blank" rel="noopener noreferrer" {
-                (symbol(s(&app["icon"])))
+                (symbol(library::app_icon(app)))
                 div {
                     b { (name) }
                     small {
@@ -371,7 +371,7 @@ fn favorites_dock(pins: &[&Value]) -> Markup {
             div class="dock" {
                 @for app in pins {
                     a href=[safe_url(s(&app["url"]))] target="_blank" rel="noopener noreferrer" {
-                        (symbol(s(&app["icon"]))) span { (s(&app["name"])) }
+                        (symbol(library::app_icon(app))) span { (s(&app["name"])) }
                     }
                 }
             }
@@ -408,7 +408,7 @@ fn group_tile(group: &Value, by_id: &HashMap<&str, &Value>) -> Markup {
             data-act="board-show" data-id="App group" data-extra=(s(&group["id"])) {
             span class="groupMosaic" {
                 @for app in items.iter().filter_map(|id| by_id.get(s(id))).take(4) {
-                    (symbol(s(&app["icon"])))
+                    (symbol(library::app_icon(app)))
                 }
             }
             span {
