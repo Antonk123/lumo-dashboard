@@ -20,6 +20,10 @@ The default is `lumo serve`. The usual `DATA_DIR`, `HOST`, `PORT`, `LUMO_LABEL` 
 
 Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web container with the [provider configuration](../docs/DISCOVERY.md) and a writable snapshot directory. Run `lumo hermes` separately to see the required spool, journal and worker arguments. Follow [the handoff protocol](../docs/HERMES-HANDOFF.md). The worker is optional. Update the optional Python [delivery updater](../docs/DELIVERY.md) before switching from the Node image.
 
+## Shortcut logos
+
+The shortcut picker and Discover use local assets. Names ignore punctuation, spaces and case. A matching existing shortcut with the globe or its legacy placeholder (network for Speedtest, film for Tautulli or graph for Fastic) shows the new logo. Older dashboards did not distinguish an explicitly chosen placeholder from a default. Select that symbol again and save to keep it. Other icon choices stay in place.
+
 ## Manage administrators
 
 On the Docker host, use the running Rust image after it has opened the database. Replace `USER` with an existing username.

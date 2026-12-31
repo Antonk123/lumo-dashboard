@@ -520,7 +520,7 @@ pub fn panel(a: &App) -> Markup {
                         }
                     }
                     p { "Plex counts sessions. Home Assistant counts light entities on. UniFi counts connected clients. Storage is free space, not used space." }
-                    p { "Green: HTTP response · Blue: sign-in required · Teal: container running · Red: not responding or stopped · Gray: not checked." }
+                    p { "Green: HTTP response · Blue: sign-in required · Teal: container running · Amber: TLS check failed · Red: not responding or stopped · Gray: no check configured or status unavailable." }
                 }
                 p { "Lumo " (a.metrics["version"].as_str().unwrap_or("· Status unavailable")) }
                 p {

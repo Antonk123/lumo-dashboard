@@ -169,7 +169,7 @@ pub fn settings_app_row(a: &App, app: &Value) -> Markup {
     html! {
         div class="settings-app" {
             div class="settings-app-summary" {
-                (symbol(s(&app["icon"])))
+                (symbol(library::app_icon(app)))
                 div {
                     strong { (name) }
                     small { (url_hostname(s(&app["url"]))) " · " (s(&app["category"])) }
@@ -197,7 +197,7 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
     html! {
         article {
             a href=[safe_url(raw_url)] target="_blank" rel="noopener noreferrer" {
-                (symbol(s(&app["icon"])))
+                (symbol(library::app_icon(app)))
                 div {
                     b { (name) }
                     small {
@@ -208,9 +208,13 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
                         }
                     }
                     @if a.admin() {
-                        @let direct = statuses.get(&fingerprint(&key_for(raw_url)));
-                        @let source = statuses.get(s(&app["discoveryKey"]));
-                        (status_mark(direct.or(source).copied().unwrap_or("unknown"), true, direct.is_none() && source.is_some()))
+                        @let target = fingerprint(&key_for(raw_url));
+                        @let direct = statuses.get(&target).copied();
+                        @let key = s(&app["discoveryKey"]);
+                        @let linked = statuses.get(key).copied().filter(|_| key != target);
+                        @let checked = direct.filter(|status| *status != "unknown");
+                        @let fallback = if a.feed_failed || !fresh(&a.feed) { "unavailable" } else { "unknown" };
+                        (status_mark(checked.or(linked).unwrap_or(fallback), true, checked.is_none() && linked.is_some()))
                     }
                 }
             }
@@ -367,7 +371,7 @@ fn favorites_dock(pins: &[&Value]) -> Markup {
             div class="dock" {
                 @for app in pins {
                     a href=[safe_url(s(&app["url"]))] target="_blank" rel="noopener noreferrer" {
-                        (symbol(s(&app["icon"]))) span { (s(&app["name"])) }
+                        (symbol(library::app_icon(app))) span { (s(&app["name"])) }
                     }
                 }
             }
@@ -404,7 +408,7 @@ fn group_tile(group: &Value, by_id: &HashMap<&str, &Value>) -> Markup {
             data-act="board-show" data-id="App group" data-extra=(s(&group["id"])) {
             span class="groupMosaic" {
                 @for app in items.iter().filter_map(|id| by_id.get(s(id))).take(4) {
-                    (symbol(s(&app["icon"])))
+                    (symbol(library::app_icon(app)))
                 }
             }
             span {
@@ -519,7 +523,7 @@ pub fn render(a: &App) -> Markup {
                         div class="clock" { div { (time) } p { (date) } }
                         (crate::deck::render(a))
                         @let waiting = if a.admin() && !a.feed_failed {
-                            suggested(&a.feed, &a.data["apps"]).len()
+                            suggested(&a.feed, &a.data).len()
                         } else { 0 };
                         @if waiting > 0 {
                             button class="inbox" data-act="board-show" data-id="Discover" {

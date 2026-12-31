@@ -18,6 +18,8 @@ const ALL: &str = "All";
 #[derive(Default)]
 pub struct State {
     homepage: bool,
+    hidden: bool,
+    draft: Option<Value>,
     files: Vec<Value>,
     message: String,
     loading: bool,
@@ -72,8 +74,14 @@ pub fn origin_on_edit(a: &App, app: &Value, next_url: &str) -> Option<String> {
     Some(fingerprint(&old))
 }
 
-pub fn suggested(feed: &Value, apps: &Value) -> Vec<Value> {
-    let known = known_urls(apps);
+pub fn suggested(feed: &Value, data: &Value) -> Vec<Value> {
+    let mut known = known_urls(&data["apps"]);
+    known.extend(
+        arr(&data["hiddenDiscovery"])
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned),
+    );
     arr(&feed["apps"])
         .iter()
         .filter(|app| !known.contains(&fingerprint(&key_for(s(&app["url"])))))
@@ -81,14 +89,16 @@ pub fn suggested(feed: &Value, apps: &Value) -> Vec<Value> {
         .collect()
 }
 
-fn description(status: &str) -> &'static str {
+pub(super) fn description(status: &str) -> &'static str {
     match status {
         "up" => "Responding",
         "down" => "Not responding",
+        "tls" => "TLS check failed",
         "protected" => "Sign-in required",
         "running" => "Container running",
         "stopped" => "Container stopped",
-        _ => "Not checked",
+        "unknown" => "No check configured",
+        _ => "Status unavailable",
     }
 }
 
@@ -326,7 +336,15 @@ struct Review<'a> {
 }
 
 fn review(a: &App) -> Review<'_> {
-    let known = known_urls(&a.data["apps"]);
+    let mut known = known_urls(&a.data["apps"]);
+    if !homepage(a) {
+        known.extend(
+            arr(&a.data["hiddenDiscovery"])
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned),
+        );
+    }
     let pool = if homepage(a) {
         &a.discover.files
     } else {
@@ -401,27 +419,155 @@ fn clear_file_review(state: &mut State) {
     state.filter.clear();
 }
 
-fn guessed_icon(name: &str) -> String {
+pub(super) fn guessed_icon(name: &str) -> String {
     let key = crate::library::guess(name);
     if key.is_empty() { "globe".into() } else { key }
 }
 
+pub(super) fn draft(a: &App) -> Option<&Value> {
+    a.discover.draft.as_ref()
+}
+
+// Revalidate the exact reviewed row, not just its name, after every refresh.
+pub(super) fn current_draft(a: &App) -> Option<&Value> {
+    let row = draft(a)?;
+    if locked(a) {
+        return None;
+    }
+    review(a)
+        .all
+        .into_iter()
+        .map(|(_, item)| item)
+        .find(|item| {
+            ["url", "name", "category"]
+                .iter()
+                .all(|field| item[*field] == row[*field])
+        })
+}
+
+pub(super) fn from_feed(a: &App) -> bool {
+    a.admin() && !homepage(a) && draft(a).is_some()
+}
+
+fn hidden(a: &App) -> Markup {
+    let rows = arr(&a.data["hiddenDiscovery"]);
+    let catalogue: HashMap<_, _> = arr(&a.feed["apps"])
+        .iter()
+        .map(|row| (fingerprint(&key_for(s(&row["url"]))), row))
+        .collect();
+    html! {
+        p { "Hidden only on your dashboard. Restoring a suggestion does not add an app." }
+        @if rows.is_empty() { p { "No hidden suggestions." } }
+        div.candidates {
+            @for key in rows.iter().filter_map(Value::as_str) {
+                @let row = catalogue.get(key);
+                @let name = row.map_or("Unavailable suggestion", |app| s(&app["name"]));
+                div.discover-row {
+                    span.details { b { (name) } @if let Some(row) = row { small { (s(&row["url"])) } } }
+                    button type="button" data-act="discover-restore" data-id=(key) disabled[a.busy]
+                        aria-label=(format!("Restore {name}")) { "Restore" }
+                }
+            }
+        }
+    }
+}
+
+fn review_action(a: &mut App, e: &Action) -> Effect {
+    if e.kind != "click" || a.busy {
+        return Effect::None;
+    }
+    match e.name.as_str() {
+        "discover-back" => {
+            a.panel = "Discover".into();
+            a.discover.draft = None;
+            a.error.clear();
+            a.editors = Default::default();
+        }
+        "discover-hide" if from_feed(a) => {
+            if let Some(row) = current_draft(a) {
+                let mut keys = arr(&a.data["hiddenDiscovery"]).to_vec();
+                if keys.len() >= 512 {
+                    a.error = "Restore a hidden suggestion before hiding another.".into();
+                    return Effect::None;
+                }
+                keys.push(json!(fingerprint(&key_for(s(&row["url"])))));
+                return Effect::Save(json!({"hiddenDiscovery": keys}), true);
+            }
+        }
+        "discover-link" if from_feed(a) && current_draft(a).is_some() => {
+            a.panel = "Link existing app".into();
+            a.error.clear();
+        }
+        "discover-cancel-link" => a.panel = "Review app".into(),
+        "discover-connect" if from_feed(a) && a.panel == "Link existing app" => {
+            if let Some(row) = current_draft(a) {
+                let mut apps = arr(&a.data["apps"]).to_vec();
+                if let Some(app) = apps.iter_mut().find(|app| app["id"] == e.id) {
+                    app["discoveryKey"] = json!(fingerprint(&key_for(s(&row["url"]))));
+                    return Effect::Save(json!({"apps": apps}), true);
+                }
+            }
+        }
+        _ => {}
+    }
+    Effect::None
+}
+
+pub(super) fn link_panel(a: &App) -> Markup {
+    html! {
+        @if a.busy {
+            p role="status" { "Saving…" }
+        } @else if let Some(row) = current_draft(a) {
+            p { "Use " b { (s(&row["name"])) } " as the discovery source. This replaces any previous link, not the saved URL, group or favorites." }
+            small { (s(&row["url"])) }
+            @for app in arr(&a.data["apps"]) {
+                @let name = s(&app["name"]);
+                div.discover-row {
+                    span.details { b { (name) } small { (s(&app["url"])) } }
+                    button type="button" data-act="discover-connect" data-id=(s(&app["id"]))
+                        aria-label=(format!("Link {name}")) disabled[a.busy] { "Link" }
+                }
+            }
+        } @else { p { "Refresh and review the suggestion again." } }
+        button disabled[a.busy] data-act="discover-cancel-link" { "Back to review" }
+    }
+}
+
 pub fn handle(a: &mut App, e: &Action) -> Effect {
+    if matches!(a.panel.as_str(), "Review app" | "Link existing app") {
+        return review_action(a, e);
+    }
     if a.panel != "Discover" {
         return Effect::None;
     }
     match (e.name.as_str(), e.kind.as_str()) {
         ("discover-tab", "click") if a.admin() && !a.busy && !a.discover.loading => {
             let home = match e.id.as_str() {
-                "Suggested" => false,
+                "Suggested" | "Hidden" => false,
                 "Homepage" => true,
                 _ => return Effect::None,
             };
-            if a.discover.homepage != home {
+            if a.discover.homepage != home || a.discover.hidden != (e.id == "Hidden") {
+                a.discover.hidden = e.id == "Hidden";
                 a.discover.homepage = home;
                 a.discover.selected.clear();
                 a.discover.query.clear();
                 a.discover.filter.clear();
+            }
+        }
+        ("discover-restore", "click") if a.admin() && a.discover.hidden && !a.busy => {
+            let mut keys = arr(&a.data["hiddenDiscovery"]).to_vec();
+            if keys.iter().any(|key| key == &e.id) {
+                keys.retain(|key| key != &e.id);
+                return Effect::Save(json!({"hiddenDiscovery":keys}), false);
+            }
+        }
+        ("discover-edit", "click") if !locked(a) && !a.discover.hidden => {
+            if let Some((_, app)) = review(a).all.into_iter().find(|(key, _)| key == &e.id) {
+                a.discover.draft = Some(app.clone());
+                a.panel = "Review app".into();
+                a.error.clear();
+                editors::init(a);
             }
         }
         ("discover-file-start", "change") if homepage(a) && !a.busy && !a.discover.loading => {
@@ -582,7 +728,7 @@ fn suggestions_intro(a: &App, review: &Review<'_>, current_feed: bool) -> Markup
         } @else if count == 0 {
             p { "All caught up. New services will appear here." }
         } @else {
-            p { "Only selected shortcuts will be added to your dashboard." }
+            p { "Edit before adding, link an existing app or select with +." }
         }
         @if count > 0 {
             div.source-filter {
@@ -604,7 +750,7 @@ fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, current_feed: b
     let status = if current_feed {
         s(&app["status"])
     } else {
-        "unknown"
+        "unavailable"
     };
     let sources = arr(&app["sources"])
         .iter()
@@ -618,6 +764,7 @@ fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, current_feed: b
         .collect::<Vec<_>>()
         .join(" · ");
     html! {
+        div.discover-row {
         button.candidate type="button" aria-label=(format!("Select {name}")) aria-description=(aria_description)
             aria-pressed=(on) disabled[is_locked] data-act="discover-toggle" data-id=(key) {
             (symbol(&guessed_icon(name)))
@@ -628,11 +775,15 @@ fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, current_feed: b
             }
             span.pick { (icon(if on { "Check" } else { "Plus" })) }
         }
+        button.review-edit type="button" disabled[is_locked] aria-label=(format!("Edit {name}"))
+            data-act="discover-edit" data-id=(key) { "Edit" }
+        }
     }
 }
 
 pub fn render(a: &App) -> Markup {
     let is_homepage = homepage(a);
+    let is_hidden = a.admin() && a.discover.hidden;
     let current_feed = !is_homepage && confirmed(a) && fresh(&a.feed);
     let is_locked = locked(a);
     let review = review(a);
@@ -652,12 +803,15 @@ pub fn render(a: &App) -> Markup {
         div.discover {
             @if a.admin() {
                 div.tabs {
-                    button type="button" disabled[a.discover.loading || a.busy] aria-pressed=(!is_homepage)
+                    button type="button" disabled[a.discover.loading || a.busy] aria-pressed=(!is_homepage && !is_hidden)
                         data-act="discover-tab" data-id="Suggested" { "Suggested" }
+                    button type="button" disabled[a.discover.loading || a.busy] aria-pressed=(is_hidden)
+                        data-act="discover-tab" data-id="Hidden" { "Hidden" }
                     button type="button" disabled[a.discover.loading || a.busy] aria-pressed=(is_homepage)
                         data-act="discover-tab" data-id="Homepage" { "Import Homepage" }
                 }
             }
+            @if is_hidden { (hidden(a)) } @else {
             @if is_homepage {
                 (homepage_intro(a, review.all.len()))
             } @else {
@@ -688,6 +842,7 @@ pub fn render(a: &App) -> Markup {
                         "Add " (count) " " @if count == 1 { "app" } @else { "apps" }
                     }
                 }
+            }
             }
         }
     }
@@ -869,10 +1024,7 @@ mod tests {
             a.data = change;
             assert_eq!(a.data["apps"][0]["id"], "one");
             assert_eq!(a.data["apps"][0]["url"], url);
-            assert_eq!(
-                suggested(&a.feed, &a.data["apps"]),
-                [a.feed["apps"][1].clone()]
-            );
+            assert_eq!(suggested(&a.feed, &a.data), [a.feed["apps"][1].clone()]);
         }
         a.show("Discover", "");
         a.discover.homepage = true;
@@ -898,7 +1050,7 @@ mod tests {
             key_for("HTTPS://PLEX.EXAMPLE.TEST:443"),
             "https://plex.example.test"
         );
-        assert_eq!(suggested(&a.feed, &a.data["apps"]).len(), 2);
+        assert_eq!(suggested(&a.feed, &a.data).len(), 2);
         let review = review(&a);
         assert_eq!(review.all.len(), 1);
         assert_eq!(review.all[0].1["name"], "Build Queue");

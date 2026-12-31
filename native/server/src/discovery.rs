@@ -20,7 +20,15 @@ const MAX_SNAPSHOT_SKEW: u64 = 30_000;
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const MAX_DATE: u64 = 8_640_000_000_000_000;
 const SOURCES: [&str; 4] = ["Portainer", "Proxy", "Homepage", "Manual"];
-const FLAGS: [&str; 6] = ["up", "protected", "down", "running", "stopped", "unknown"];
+const FLAGS: [&str; 7] = [
+    "up",
+    "protected",
+    "tls",
+    "down",
+    "running",
+    "stopped",
+    "unknown",
+];
 const PRODUCT_ALIASES: [&str; 11] = [
     "Proxmox",
     "Proxmox Backup Server",
@@ -501,7 +509,12 @@ fn app_catalogue(input: &[Value], stale: bool) -> Vec<Value> {
             sources.push(json!(source));
         }
         if !stale {
-            let next = FLAGS.iter().position(|&status| row["status"] == status);
+            let status = match row["status"].as_str() {
+                Some("down") if row["failure"] == "tls" && url.scheme() == "https" => "tls",
+                Some("tls") | None => "unknown",
+                Some(value) => value,
+            };
+            let next = FLAGS.iter().position(|&flag| flag == status);
             let current = FLAGS.iter().position(|&status| app["status"] == status);
             if let (Some(next), Some(current)) = (next, current)
                 && next < current
