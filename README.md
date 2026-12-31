@@ -1,35 +1,26 @@
 # Lumo
 
-Lumo is a self-hosted dashboard built in [Rust and WebAssembly](native/README.md). One executable serves the dashboard, stores accounts and layouts in SQLite and includes the operator commands. The browser needs JavaScript and WebAssembly.
+Lumo is a self-hosted start page for people who run services at home. You add your own app links, sort them into categories and groups, pin favorites and arrange widgets, and each account gets its own dashboard. It can also show selected status from services you already run, but it does not replace their own tools. It is built for a private network and is not meant to be exposed to the internet. It does not scan your network, fetch icons from other sites or keep provider credentials in the web process.
 
-Add your own HTTP(S) links, organize them by category and pin up to eight favorites. Each account owns its dashboard, theme and widgets. Organize saved shortcuts with **New group**. Favorites and search still reach grouped apps directly. In **Widgets**, add cards from the library, configure each instance, then save. Storage reports free space on the data filesystem and on volumes explicitly published by an operator. See [Widgets and telemetry](docs/WIDGETS.md). The optional [Discovery collector](docs/DISCOVERY.md) reads selected providers outside the web container. No network scans, remote icon requests or provider credentials in the dashboard. Open **Discover** to review suggestions or import a Homepage file. Nothing is added until you confirm.
+It is [built in Rust and WebAssembly](native/README.md), stores its data in SQLite and ships as one container image for amd64 and arm64. The interface is in English, and the browser needs JavaScript and WebAssembly. Lumo is under development.
 
-Use **Settings** for the editable parts of your workspace: apps and groups, favorites, Widget Studio, theme, sources and account. Administrators can also edit Watchlist there. Shortcut edits affect only Lumo; source status is read-only and provider access is managed outside the web container. Existing shortcuts to the individual editors still work from Home.
+## Screenshots
 
-## Run this checkout
+These come from the project's browser tests and use example data.
 
-From the repository root, build the local image with Docker Compose. This uses the `lumo-local` project and a separate data volume. Use a fresh shell without a Compose project override.
+![Lumo home on a desktop screen with widgets, storage and a favorite app](docs/img/home-desktop.webp)
 
-```sh
-export LUMO_PORT=18081
-docker compose -f compose.local.yaml up -d --build --wait
-docker compose -f compose.local.yaml exec lumo cat /app/data/setup-code
-```
+Home on a desktop screen.
 
-Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose -f compose.local.yaml down`. Your local data survives. For a build without Docker, see [Contributing](CONTRIBUTING.md).
+<img src="docs/img/home-phone.webp" width="300" alt="Lumo home at phone width with widgets, storage cards and a cluster card">
 
-## First launch
+Home at phone width, signed in as an administrator. The Plex, Home Assistant, storage and cluster readings come from a test feed. Readings like these need the optional parts described below, and the cluster card needs your own feed adapter.
 
-Use the single-use code in `data/setup-code` from the server console to create the administrator. For Compose, read it privately on the Docker host using the command for your installation. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on. In Account, the administrator can create additional users. 
-Everyone can change their own password and sign out other browsers in **Settings → Account**. Administrators can reset the password of a standard account or delete it there. Deleting an account also deletes its dashboard. If an administrator forgets theirs, [reset it from the host](native/README.md#reset-a-forgotten-password).
+![Lumo settings with apps, groups and favorites](docs/img/settings-desktop.webp)
 
-The host operator can [grant or revoke administrator access](native/README.md#manage-administrators) for existing accounts.
+Settings, where you manage apps, groups, favorites, widgets, theme and account.
 
-For Docker or remote access, use an HTTPS reverse proxy targeting the loopback binding, with the original `Host` and `Origin` preserved. Plain HTTP sign-in works only when the browser itself uses `localhost` or `127.0.0.1`, for example on the Docker host or through an SSH tunnel. Use a dedicated hostname, keep the deployment private, and do not cache private responses. On iOS, use Safari → Share → Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use. Instance sign-in throttling is shared behind a proxy. Dashboard edits from current clients use If-Match: reload after a conflict. Avoid editing from old tabs; legacy saves still replace the complete document.
-
-## Install a published image
-
-The commands below track the published release. Building this checkout locally leaves `latest` and `edge` unchanged.
+## Quick start
 
 You need Docker with Compose. Download [`compose.yaml`](compose.yaml) into an empty directory and start it:
 
@@ -39,28 +30,88 @@ curl -fsS http://127.0.0.1:3187/healthz
 docker compose exec lumo cat /app/data/setup-code
 ```
 
-Open `http://127.0.0.1:3187` on the same host and create the administrator with the setup code. For access from other devices, put an HTTPS reverse proxy in front as described under First launch. Lumo is meant for a private network; do not expose it to the internet.
-
 The image is `ghcr.io/antonk123/lumo-dashboard`. `latest` follows `main` and is the build to install. `edge` follows `dev` and can break. The package is public, so no registry login is needed.
 
-To upgrade, run `docker compose pull && docker compose up -d --wait`. To pin a version, set `LUMO_IMAGE` to the verified digest from a successful Delivery run on `main`:
+## First launch
+
+Open `http://127.0.0.1:3187` on the Docker host and create the administrator with the single-use setup code from `data/setup-code`. The last command above prints it. Read it privately. Never share this value, include it in a URL or paste it into a support ticket. The file is removed after enrollment. Sign in with your password from then on.
+
+Then add apps with **Add app**, or open **Discover** to import a Homepage `services.yaml`. Nothing is added until you confirm.
+
+## Configuration
+
+Set these as environment variables, or in a `.env` file next to `compose.yaml` so that later commands keep them.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LUMO_PORT` | `3187` | Port on the Docker host, bound to `127.0.0.1` only |
+| `LUMO_LABEL` | `My dashboard` | Seeds the display name, only when `settings.json` does not exist yet. Do not store sensitive data in it |
+| `LUMO_IMAGE` | `ghcr.io/antonk123/lumo-dashboard:latest` | The image to run |
+
+### Access from other devices
+
+Put an HTTPS reverse proxy in front of the loopback port and keep the original `Host` and `Origin` headers. Plain HTTP sign-in works only when the browser itself uses `localhost` or `127.0.0.1`, for example on the Docker host or through an SSH tunnel.
+
+Use a dedicated hostname, keep the deployment private and do not cache private responses. The proxy must accept request bodies up to 1 MiB. Sign-in throttling is shared by everyone behind the proxy.
+
+### iPhone and iPad
+
+Open Lumo in Safari and choose Share, then Add to Home Screen. Offline mode is a reconnect screen only. Dashboard data is not cached for offline use.
+
+## Upgrade and pin a version
+
+[Back up](docs/BACKUP.md) first, then run:
+
+```sh
+docker compose pull && docker compose up -d --wait
+```
+
+Keep the same Compose project name and volume. Never delete the volume during an upgrade. After upgrading, reload open tabs and avoid editing from old ones, because an old client can replace the whole dashboard when it saves. If Lumo reports a conflict, reload before editing again.
+
+To pin a version, set `LUMO_IMAGE` to the verified digest from a successful Delivery run on `main`:
 
 ```sh
 export LUMO_IMAGE=ghcr.io/antonk123/lumo-dashboard@sha256:REPLACE_WITH_APPROVED_DIGEST
 ```
 
-Keep the same Compose project name and volume. `LUMO_LABEL` seeds the display name only when `settings.json` does not exist. Do not store sensitive data in this value. Never delete the volume during upgrade. [Back up](docs/BACKUP.md) first. See [Delivery](docs/DELIVERY.md) for the upgrade and rollback contract.
+Before rolling back to an earlier image, read the upgrade and rollback contract in [Delivery](docs/DELIVERY.md).
 
-## Back up
+## Back up and restore
 
-For the Rust image, run the following from the Compose project directory. Add `-f compose.local.yaml` after `docker compose` for the local build. For an older Node image use `node backup.mjs` in place of `/lumo backup`.
+Run this from the Compose project directory:
 
 ```sh
 docker compose exec -T lumo /lumo backup create > lumo-backup.json.gz
 ```
 
-The file holds accounts and dashboards, including password hashes, so store it privately and on another machine. [Backup and restore](docs/BACKUP.md) covers verification, scheduling and restoring.
+The file holds accounts and dashboards, including password hashes, so store it privately and on another machine. [Backup and restore](docs/BACKUP.md) covers verification, scheduling and restoring. For the local build described below, add `-f compose.local.yaml` after `docker compose`.
 
-## Feedback and license
+## Optional parts
 
-Lumo is under development. Open an issue for bugs, questions and ideas; do not include hostnames, addresses, tokens or screenshots of private dashboards. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on the code and [SECURITY.md](SECURITY.md) to report a vulnerability. Released under the [MIT License](LICENSE).
+Lumo works without any of these. All three are for administrators.
+
+- **Discovery collector (optional).** A separate program that you run outside the web container reads selected providers and writes a snapshot with app suggestions, status and some widget readings. Other widgets need your own feed adapter. See [Discovery](docs/DISCOVERY.md) and [Widgets and telemetry](docs/WIDGETS.md).
+- **Watchlist (optional).** Choose up to 24 monitors, volumes and backup checks to follow under **Needs attention**. See [Needs attention](docs/WIDGETS.md#needs-attention).
+- **Ask Hermes handoff (optional, off by default).** Review a question about a watched check and send it to a Hermes worker that you operate. The text goes to the model provider that Hermes is configured to use. See [Hermes handoff](docs/HERMES-HANDOFF.md).
+
+## Accounts
+
+The account created with the setup code is an administrator. Administrators can create standard accounts in **Settings → Account**. Each account has its own dashboard, theme and widgets. Standard accounts do not receive operator telemetry, the discovery feed or the Watchlist. The host operator can [grant or revoke administrator access](native/README.md#manage-administrators) for existing accounts.
+
+Everyone can change their own password and sign out other browsers in **Settings → Account**. Administrators can reset the password of a standard account or delete it there. Deleting an account also deletes its dashboard. If an administrator forgets theirs, [reset it from the host](native/README.md#reset-a-forgotten-password).
+
+## Run this checkout
+
+From the repository root, build the local image with Docker Compose. This uses the `lumo-local` project and a separate data volume. Use a fresh shell without a Compose project override. Building locally leaves the published `latest` and `edge` tags unchanged.
+
+```sh
+export LUMO_PORT=18081
+docker compose -f compose.local.yaml up -d --build --wait
+docker compose -f compose.local.yaml exec lumo cat /app/data/setup-code
+```
+
+Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose -f compose.local.yaml down`. Your local data survives. For a build without Docker, see [Contributing](CONTRIBUTING.md).
+
+## Contributing, security and license
+
+Open an issue for bugs, questions and ideas. Do not include hostnames, addresses, tokens or screenshots of private dashboards. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on the code and [SECURITY.md](SECURITY.md) to report a vulnerability. Released under the [MIT License](LICENSE).
