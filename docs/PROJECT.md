@@ -8,7 +8,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 ## Where things stand
 
-- A new installation shows only what works without a collector or Hermes. Provider cards, service status, the Watchlist strip and **Ask Hermes** appear once the operator sets up their source. See [Widgets](WIDGETS.md) and [the handoff](HERMES-HANDOFF.md).
+- A new installation shows only what works without a collector or Hermes. Provider cards, service status, the Watchlist strip and **Ask Hermes** appear once the operator sets up their source. Until then Discover opens on the Homepage import. See [Widgets](WIDGETS.md) and [the handoff](HERMES-HANDOFF.md).
 - HTTPS checks can report a TLS failure separately from an unreachable service. See [Discovery](DISCOVERY.md) for the optional feed field.
 
 - The optional Python collector supports current Plex sessions and small posters for administrators. [Enable explicitly](DISCOVERY.md#plex-session-details); the web server never connects to Plex.

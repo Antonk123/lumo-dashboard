@@ -233,7 +233,7 @@ pub(super) fn render(a: &App, card: &Value, feed: &Value, preview: bool) -> Mark
             "favorites" => { p { (arr(&a.data["apps"]).len()) " saved apps · favorites in dashboard order" } },
             "clock" => { p { "Local date and time · " (timestamp(now())) } },
             "system" => {
-                @if a.admin() {
+                @if a.admin() && !a.no_sources() {
                     div class="wi-panel" { b { "Discovery · " (if feed.is_null() { "Unavailable" } else { "Fresh" }) }
                         @if let Some(at) = num(&feed["at"]) { br; small { (timestamp(at)) } }
                     }
