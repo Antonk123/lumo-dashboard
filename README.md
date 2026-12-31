@@ -6,19 +6,23 @@ It is [built in Rust and WebAssembly](native/README.md), stores its data in SQLi
 
 ## Screenshots
 
-These come from the project's browser tests and use example data.
+An example dashboard on a plain installation, with fictional addresses and none of the optional parts described below. [`test/demo-shots.mjs`](test/demo-shots.mjs) regenerates these images.
 
-![Lumo home on a desktop screen with widgets, storage and a favorite app](docs/img/home-desktop.webp)
+![Lumo home on a desktop screen in the dark theme with count, clock and storage widgets, eight favorites, category filters, three app groups and app cards](docs/img/home-desktop.webp)
 
-Home on a desktop screen.
+Home on a desktop screen, with widgets, favorites, groups and apps.
 
-<img src="docs/img/home-phone.webp" width="300" alt="Lumo home at phone width with widgets, storage cards and a cluster card">
+<img src="docs/img/home-phone.webp" width="300" alt="Lumo home at phone width in the light theme with a clock, a storage widget, eight favorite apps and bottom navigation">
 
-Home at phone width, signed in as an administrator. The Plex, Home Assistant, storage and cluster readings come from a test feed. Readings like these need the optional parts described below, and the cluster card needs your own feed adapter.
+Home at phone width in the light theme, with the storage widget and favorites.
 
-![Lumo settings with apps, groups and favorites](docs/img/settings-desktop.webp)
+![Lumo settings listing apps with their addresses, categories and favorite stars](docs/img/settings-desktop.webp)
 
-Settings, where you manage apps, groups, favorites, widgets, theme and account.
+Settings, under Apps & groups, where you add and edit apps and pin favorites.
+
+![Lumo Discover dialog with links read from a Homepage services.yaml, three of them selected to add](docs/img/discover-desktop.webp)
+
+Moving from Homepage: choose your `services.yaml`, review the links and add the ones you want.
 
 ## Quick start
 
