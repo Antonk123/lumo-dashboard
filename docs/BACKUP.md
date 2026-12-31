@@ -28,7 +28,7 @@ The collector, the Hermes worker, the reverse proxy and the Compose settings liv
 
 ## Restore
 
-Restore into the version that made the backup or a newer one. A restore replaces all accounts and dashboards; changes made after the backup leave the running installation.
+Restore into the version that made the backup or a newer one. An older backup is upgraded at the next start. A backup whose [schema](DELIVERY.md#database-schema-version) is too new for the installed version is refused by both `verify` and `restore`. A restore replaces all accounts and dashboards; changes made after the backup leave the running installation.
 
 A backup with multiple administrators requires a Rust image with multi-admin support. Restoring it reinstates the roles from the backup. Review any grants or revocations made since then.
 

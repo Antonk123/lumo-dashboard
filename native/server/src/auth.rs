@@ -1,5 +1,5 @@
 use crate::{
-    now_ms,
+    now_ms, schema,
     server::{Failure, INTERNAL},
 };
 use axum::http::{HeaderMap, StatusCode, header::COOKIE};
@@ -253,6 +253,7 @@ async fn change_role(
     // Use the active database only. Do not initialize a new installation or apply a restore.
     let mut db = SqliteConnection::connect_with(&database_options(dir)).await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    schema::require_supported(&mut tx).await?;
     let (id, current): (i64, String) =
         sqlx::query_as("SELECT id, role FROM users WHERE username = ?")
             .bind(username)
@@ -296,23 +297,7 @@ impl Auth {
 
         let pool = SqlitePool::connect_with(database_options(dir)).await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::raw_sql(
-            "CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY,
-                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
-                salt BLOB NOT NULL,
-                password_hash BLOB NOT NULL
-            ) STRICT;
-            CREATE TABLE IF NOT EXISTS sessions (
-                token_hash BLOB PRIMARY KEY,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                expires_at INTEGER NOT NULL
-            ) STRICT;
-            DROP INDEX IF EXISTS single_admin;",
-        )
-        .execute(&mut *tx)
-        .await?;
+        schema::migrate(&mut tx).await?;
         let path = dir.join("setup-code");
         if needs_setup(&mut tx).await? {
             setup_code(&path)?;

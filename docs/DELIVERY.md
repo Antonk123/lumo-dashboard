@@ -12,6 +12,15 @@
 - v0.4 adds a separate watchlist file and an optional operator-managed Hermes spool in the existing data volume. No schema migration is required. Stop the optional worker before rollback, retain the volume and close old tabs. Older images ignore the watchlist and spool; never restore the whole volume just to change images.
 - Watchlist rollback to v0.4: its server ignores `If-Match`, so an editor left open across the rollback can overwrite a newer selection. Discard open drafts before switching images. After rollback, navigate away and reload Lumo before reopening the watchlist; do not save from a tab that was open during the switch.
 
+## Database schema version
+
+`lumo.sqlite` stores its schema version in `PRAGMA user_version`. The steps are listed in `native/server/src/schema.rs`. At startup Lumo runs the missing ones in a single transaction, so a failed upgrade leaves the database as it was. Databases from before versioning report `0` and move to version 1 without changes to their contents.
+
+- **Compatible step** (a new table, or a new column that has a default): add one to the last version. An older image from the same generation still starts, ignores the addition and leaves the version alone, so an image rollback on the same volume keeps working. Only use this when older images can both read and write the result.
+- **Breaking step** (renaming, removing or reinterpreting something an older image uses): start the next generation, `1000`, then `2000`. Images from an earlier generation that support schema versions refuse to start, and `doctor`, `admin` and `backup` refuse too, with "This database needs a newer version of Lumo". Images from before versioning do not check, so a breaking release must say so in its notes. Going back then means restoring a [backup](BACKUP.md) made before the upgrade. Test that restore before merging.
+- Never edit, reorder or remove a released step. Each step runs with foreign keys enforced: dropping a table deletes the rows that reference it, so copy those first when rebuilding a table.
+- Contents stored as JSON, such as dashboards, are not covered by the version. They keep the rollback contract above.
+
 ## Automatic updates for a Portainer stack
 
 `tools/reconcile.py` is an optional pull-based updater for an installation that runs Lumo as a Portainer stack. Nothing in this repository calls it. Keep a reviewed copy on a host you trust and run it from a timer; it needs Python 3.11+ and `requests`. Do not schedule code pulled straight from a branch.

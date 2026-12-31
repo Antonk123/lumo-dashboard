@@ -7,6 +7,7 @@ mod dashboard;
 mod discovery;
 mod hermes;
 mod hex;
+mod schema;
 mod server;
 mod updates;
 

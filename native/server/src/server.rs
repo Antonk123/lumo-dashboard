@@ -1,4 +1,4 @@
-use crate::{VERSION, attention, auth, auth::Auth, backup, dashboard};
+use crate::{VERSION, attention, auth, auth::Auth, backup, dashboard, schema};
 use axum::{
     Json, Router,
     body::{Body, Bytes, HttpBody, to_bytes},
@@ -389,6 +389,10 @@ pub fn doctor(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let result: String = db.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
         if result != "ok" {
             return Err("Database check failed".into());
+        }
+        let version = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if !schema::supported(version) {
+            return Err(schema::TOO_NEW.into());
         }
     }
     Ok(())
