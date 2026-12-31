@@ -490,6 +490,7 @@ mod tests {
         db.execute_batch(
             "PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
+            PRAGMA user_version = 7;
             CREATE TABLE users (id INTEGER PRIMARY KEY, role TEXT, salt BLOB, password_hash BLOB);
             CREATE TABLE dashboards (user_id REFERENCES users(id), data TEXT);
             CREATE TABLE sessions (token_hash BLOB);
@@ -562,6 +563,9 @@ mod tests {
                 .exists([])?
         );
         assert!(!db.prepare("SELECT 1 FROM sessions")?.exists([])?);
+        // The schema stamp travels with the database file.
+        let version: i64 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+        assert_eq!(version, 7);
         Ok(())
     }
 

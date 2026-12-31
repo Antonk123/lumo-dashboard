@@ -19,6 +19,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - **Widgets → Library** previews each permitted card and its details before adding it. Network trends, per-resolver counts and active playback depend on the optional [operator feed](DISCOVERY.md). Four-card pages use two or four columns.
 - Overview widgets and drive cards adjust to the available space. Mobile fits up to three tiles per row. Wider cards can show more readings and charts. Open tiles for full readings and settings. Storage and Proxmox stay visible while paging.
 - The [local Rust admin command](../native/README.md#manage-administrators) grants or revokes administrator access for existing accounts. A role change signs out that account.
+- `lumo.sqlite` records its [schema version](DELIVERY.md); upgrades apply pending steps in one transaction at startup and older images keep working on the same volume.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
 ## Release build and historical measurements

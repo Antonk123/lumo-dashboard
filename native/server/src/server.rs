@@ -68,6 +68,7 @@ pub async fn build(
     );
     let auth = Auth::open(&dir).await?;
     let boards = dashboard::Dashboards::new(auth.pool.clone()).await?;
+    crate::schema::migrate(&auth.pool).await?;
     let updates = crate::updates::Updates::start(dir.clone());
     let assets = assets();
     #[cfg(precompressed)]
