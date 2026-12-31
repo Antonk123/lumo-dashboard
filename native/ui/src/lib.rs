@@ -84,6 +84,11 @@ impl App {
     pub fn admin(&self) -> bool {
         self.user["role"] == "admin"
     }
+    /// No operator feed exists, or none has arrived yet. A failed or invalid feed is a
+    /// problem to report instead, so it does not count.
+    pub fn no_sources(&self) -> bool {
+        !self.feed_failed && (self.feed.is_null() || self.feed["state"] == "missing")
+    }
     pub fn show(&mut self, title: &str, id: &str) {
         self.error.clear();
         self.notice.clear();
@@ -140,6 +145,14 @@ impl App {
                     }
                 }
             }
+        }
+    }
+}
+/// Points an administrator to the setup guide for optional operator data.
+pub fn sources_guide() -> Markup {
+    html! {
+        a class="guide-link" href="https://github.com/Antonk123/lumo-dashboard/blob/main/docs/DISCOVERY.md" target="_blank" rel="noopener noreferrer" {
+            "Read the setup guide"
         }
     }
 }

@@ -333,7 +333,7 @@ fn watchlist(a: &App) -> Markup {
     html! {
         div class="settings-rows" {
             (crate::attention::settings_error(a))
-            (row("Needs attention", "Choose individual service, storage and backup checks. Send a check to Hermes from its status detail on Home.", html! {}))
+            (crate::attention::settings_summary(a))
         }
     }
 }
@@ -361,6 +361,17 @@ fn sources(a: &App) -> Markup {
 }
 
 fn collector(a: &App) -> Markup {
+    if a.no_sources() {
+        return html! {
+            div class="settings-row" {
+                div {
+                    strong { "Collector" }
+                    small { "Optional. Adds app suggestions and live readings from services you run. " (sources_guide()) }
+                }
+                (state_pill("Not set up"))
+            }
+        };
+    }
     let current = fresh(&a.feed);
     let at = a.feed["at"].as_f64();
     let (collector_state, collector_description) = if a.feed_failed {
@@ -510,7 +521,7 @@ pub fn panel(a: &App) -> Markup {
                 }
             }
             "System" => {
-                @if a.admin() {
+                @if a.admin() && !a.no_sources() {
                     p {
                         "Collector: "
                         @if let Some(at) = a.feed["at"].as_f64().filter(|at| *at != 0.0) {
@@ -531,7 +542,10 @@ pub fn panel(a: &App) -> Markup {
                         "Unknown"
                     }
                 }
-                p { "Data volume shows the filesystem backing Lumo. Additional volumes come from your operator." }
+                p {
+                    "Data volume shows the filesystem backing Lumo."
+                    @if !a.no_sources() { " Additional volumes come from your operator." }
+                }
             }
             _ => {}
         }

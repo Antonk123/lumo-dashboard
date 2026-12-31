@@ -342,6 +342,8 @@ fn view(dir: &Path, feed: &Value, items: &[Value], cards: &Value, secret: &[u8; 
             "available": available(feed, &current, items),
             "checks": checks,
             "maxChecks": MAX_CHECKS,
+            // Only an operator creates the spool, so its absence means the handoff was never set up.
+            "agentConfigured": fs::symlink_metadata(dir.join(SPOOL)).is_ok(),
             "agentAvailable": worker.generation.is_some(),
             "job": worker.job,
         }),
