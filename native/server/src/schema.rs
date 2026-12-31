@@ -5,6 +5,8 @@
 //! any data change. Later changes are appended to `MIGRATIONS` and must stay
 //! additive: an older image ignores the stamp and has to keep working on the
 //! same volume (see docs/DELIVERY.md).
+//! The startup SQL in `auth` and `dashboard` runs before `migrate` and stays
+//! at version 1: it must not depend on anything a migration adds.
 
 use sqlx::SqlitePool;
 
