@@ -323,6 +323,7 @@ try {
     ['Filebrowser', 'globe', 'filebrowser'], ["What's Up Docker", 'globe', 'whatsupdocker'],
     ['Prowlarr', 'globe', 'prowlarr'], ['Speedtest', 'network', 'openspeedtest'],
     ['Scrypted', 'globe', 'scrypted'], ['Seerr', 'globe', 'seerr'], ['Tautulli', 'film', 'tautulli'],
+    ['Deckarr', 'globe', 'deckarr'], ['Fastic', 'graph', 'fastic'], ['Homeboard', 'globe', 'homeboard'],
   ];
   assert.equal(await p.evaluate(async (logos) => {
     const url = '/api/dashboard?layout=3';
@@ -345,6 +346,9 @@ try {
     await image.evaluate(img => img.decode());
     assert.ok(await image.evaluate(img => img.width > 0 && img.width <= img.parentElement.clientWidth));
   }
+  assert.deepEqual(await p.evaluate(async () =>
+    (await (await fetch('/api/dashboard?layout=3')).json()).apps.map(app => app.icon)),
+    logos.map(([, icon]) => icon));
   await shot('shortcut-logos');
   await p.setViewportSize({ width: 320, height: 720 });
   for (const toggle of ['List view', 'Grid view']) {

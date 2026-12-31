@@ -1,6 +1,17 @@
 use crate::{Markup, glyphs, html};
 // Only trusted, bundled files can be selected as images.
-const LOGOS: &[(&str, &str, &str)] = include!(concat!(env!("OUT_DIR"), "/logos.rs"));
+const LOGOS: &[(&str, &str, &str)] = &[
+    ("brand-filebrowser", "Filebrowser", "globe"),
+    ("brand-whatsupdocker", "What's Up Docker", "globe"),
+    ("brand-prowlarr", "Prowlarr", "globe"),
+    ("brand-openspeedtest", "OpenSpeedTest", "network"),
+    ("brand-scrypted", "Scrypted", "globe"),
+    ("brand-seerr", "Seerr", "globe"),
+    ("brand-tautulli", "Tautulli", "film"),
+    ("brand-deckarr", "Deckarr", "globe"),
+    ("brand-fastic", "Fastic", "graph"),
+    ("brand-homeboard", "Homeboard", "globe"),
+];
 
 pub fn brands() -> impl Iterator<Item = (&'static str, &'static str)> {
     glyphs::BRANDS

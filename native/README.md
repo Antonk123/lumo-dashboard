@@ -22,9 +22,7 @@ Run `lumo collect CONFIG DIRECTORY [--interval SECONDS]` outside the web contain
 
 ## Shortcut logos
 
-The shortcut picker and Discover use local assets. Names ignore punctuation, spaces and case. A matching existing shortcut with the globe or its listed placeholder shows the new logo. Older dashboards did not distinguish an explicitly chosen placeholder from a default. Select that symbol again and save to keep it. Other icon choices stay in place.
-
-For a private build, add trusted, self-contained SVGs in the ignored directory `native/ui/logos/local/` and a `catalog.txt` in the same directory. Use one line per file, for example `exampleapp|Example App|graph` with `exampleapp.svg`. Use a unique lowercase alphanumeric slug matching the normalized title, and a symbol from `ICONS` for the legacy placeholder. Rebuild the client and server together. The catalog and files are public to anyone who can reach that build. Keep private builds and their build caches out of public registries.
+The shortcut picker and Discover use local assets. Names ignore punctuation, spaces and case. A matching existing shortcut with the globe or its legacy placeholder (network for Speedtest, film for Tautulli or graph for Fastic) shows the new logo. Older dashboards did not distinguish an explicitly chosen placeholder from a default. Select that symbol again and save to keep it. Other icon choices stay in place.
 
 ## Manage administrators
 
