@@ -279,6 +279,19 @@ try {
     assert.equal(await sections.getByRole('button', { name: /^Watchlist/ }).count(),0);
     await sections.getByRole('button', { name: /^Account/ }).click();
     assert.equal(await btn('Create user').count(),0);
+    assert.equal(await btn('Delete member').count(),0);
+    await btn('Sign out').click();
+    await fill('Username','alex'); await fill('Password',newPw); await btn('Sign in').click();
+    await btn('Settings').click(); await sections.getByRole('button', { name: /^Account/ }).click();
+    await btn('Delete member').waitFor();
+    if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'delete-row-phone.png')});
+    assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 393);
+    await btn('Delete member').click(); await btn('Cancel', dlg('Delete user')).click();
+    await btn('Delete member').click();
+    if (process.env.SHOTS) await p.screenshot({path:join(process.env.SHOTS,'delete-phone.png')});
+    await btn('Delete user', dlg('Delete user')).click();
+    await p.getByText('Account deleted.').waitFor();
+    assert.equal(await btn('Delete member').count(), 0);
   }
   assert.deepEqual(errors, []);
   console.log(mode === '--draft' ? 'PASS cancelling delete preserves app draft'

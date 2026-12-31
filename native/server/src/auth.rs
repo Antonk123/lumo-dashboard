@@ -37,6 +37,7 @@ const WEAK_PASSWORD: Failure = Failure(
 // Not 401: the client treats that as an ended session.
 const WRONG_PASSWORD: Failure =
     Failure(StatusCode::FORBIDDEN, "The current password is incorrect.");
+const MEMBER_NOT_FOUND: Failure = Failure(StatusCode::NOT_FOUND, "Standard account not found.");
 const ADMIN_USAGE: &str =
     "Usage: lumo admin grant USER | lumo admin revoke USER | lumo admin reset-password USER";
 pub const ADMIN_REQUIRED: Failure = Failure(StatusCode::FORBIDDEN, "Admin required.");
@@ -621,8 +622,27 @@ impl Auth {
                 .bind(username)
                 .fetch_optional(&mut *tx)
                 .await?
-                .ok_or(Failure(StatusCode::NOT_FOUND, "Standard account not found."))?;
+                .ok_or(MEMBER_NOT_FOUND)?;
         store_password(&mut tx, id, &salt, &hash).await?;
+        let reply = account(&mut tx, &admin, token.unwrap_or_default()).await?;
+        tx.commit().await?;
+        Ok(reply)
+    }
+
+    /// Standard accounts only. Sessions and dashboards go with the account (ON DELETE CASCADE).
+    pub async fn delete_member(&self, token: Option<&str>, body: &Value) -> Result<Value, Failure> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let admin = Self::require_current(&mut tx, token).await?;
+        admin.require_admin()?;
+        let username = body["username"].as_str().ok_or(MEMBER_NOT_FOUND)?;
+        let deleted = sqlx::query("DELETE FROM users WHERE username = ? AND role = 'user'")
+            .bind(username)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if deleted == 0 {
+            return Err(MEMBER_NOT_FOUND);
+        }
         let reply = account(&mut tx, &admin, token.unwrap_or_default()).await?;
         tx.commit().await?;
         Ok(reply)

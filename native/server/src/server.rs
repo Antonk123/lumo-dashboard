@@ -227,6 +227,7 @@ async fn execute(
             return cookie_reply(account, Some(&token), local);
         }
         Route::ResetPassword => return Ok(json_ok(app.auth.reset_member(token, &body).await?)),
+        Route::DeleteUser => return Ok(json_ok(app.auth.delete_member(token, &body).await?)),
         Route::Users => {
             let user = app.auth.create_member(token, &body).await?;
             return Ok(json_reply(StatusCode::CREATED, json!({"user":user})));

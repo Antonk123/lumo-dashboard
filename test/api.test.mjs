@@ -873,6 +873,32 @@ test('admins reset standard accounts only', async (t) => {
   assert.equal((await f.get('account', cookie)).statusCode, 200);
 });
 
+test('deleting a standard account removes its data, and a new account starts empty', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const member = await addMember(f, cookie);
+  const session = cookieOf(await f.send('login', member));
+  assert.equal((await f.send('dashboard', dashboard, { cookie: session })).statusCode, 200);
+  assert.deepEqual((await f.get('dashboard', session)).json().apps, dashboard.apps);
+  const target = { username: member.username };
+  denied(await f.send('users/delete', target), 401);
+  denied(await f.send('users/delete', target, { cookie: session }), 403);
+  denied(await f.send('users/delete', {}, { cookie }), 404);
+  denied(await f.send('users/delete', { username: f.admin.username }, { cookie }), 404);
+  const result = await f.send('users/delete', target, { cookie });
+  assert.deepEqual(result.json().users, [{ username: f.admin.username, role: 'admin' }]);
+  denied(await f.get('dashboard', session), 401);
+  denied(await f.send('login', member), 401);
+  const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'), { readOnly: true });
+  try {
+    for (const table of ['sessions', 'dashboards', 'integration_layouts', 'dashboard_layouts_v3'])
+      assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE user_id NOT IN (SELECT id FROM users)`).get().n, 0, table);
+  } finally { db.close(); }
+  // SQLite can give the new account the same row ID.
+  const next = await addMember(f, cookie);
+  assert.deepEqual((await f.get('dashboard', cookieOf(await f.send('login', next)))).json().apps, []);
+});
+
 const defaults = { apps: [], favorites: [], widgets: ['apps', 'favorites', 'system'], theme: 'dark' };
 const item = {
   id: 'media-1',

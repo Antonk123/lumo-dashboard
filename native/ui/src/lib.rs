@@ -143,7 +143,7 @@ impl App {
                             "Widgets" => (studio::render(self)),
                             "Discover" => (discover::render(self)),
                             "Link existing app" => (discover::link_panel(self)),
-                            "Account"|"New user"|"Change password"|"Reset password"|"System" => (settings::panel(self)),
+                            "Account"|"New user"|"Change password"|"Reset password"|"Delete user"|"System" => (settings::panel(self)),
                             _ => (editors::render(self)),
                         }
                     }

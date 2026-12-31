@@ -128,6 +128,15 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                 "Password reset. Share the new password with them privately.",
             );
         }
+        ("click", "settings-delete-user-confirm")
+            if !a.busy && a.admin() && a.panel == "Delete user" =>
+        {
+            return Effect::AccountChange(
+                "users/delete",
+                json!({ "username": &a.selected }),
+                "Account deleted.",
+            );
+        }
         ("click", "settings-revoke-sessions") if !a.busy => {
             return Effect::AccountChange(
                 "account/sessions/revoke",
@@ -156,6 +165,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                 "settings-reset-password" if !a.busy && a.admin() => {
                     ("Reset password", e.id.as_str())
                 }
+                "settings-delete-user" if !a.busy && a.admin() => ("Delete user", e.id.as_str()),
                 "settings-new-user" if a.admin() && (!a.busy || a.panel == "Account") => {
                     ("New user", "")
                 }
@@ -510,6 +520,8 @@ fn account(a: &App) -> Markup {
                         (row(name, "Standard account", html! {
                             button aria-label=(format!("Reset password for {name}"))
                                 data-act="settings-reset-password" data-id=(name) disabled[a.busy] { "Reset password" }
+                            button aria-label=(format!("Delete {name}"))
+                                data-act="settings-delete-user" data-id=(name) disabled[a.busy] { "Delete" }
                         }))
                     }
                 }
@@ -614,6 +626,13 @@ pub fn panel(a: &App) -> Markup {
                             autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="At least 12 characters";
                     }
                     button type="submit" class="primary" disabled[a.busy] { "Reset password" }
+                }
+            }
+            "Delete user" => {
+                p { "Delete " b { (&a.selected) } " and their dashboard? They are signed out everywhere. Only a backup can bring the account back." }
+                div class="actions" {
+                    button data-act="close" disabled[a.busy] { "Cancel" }
+                    button.danger data-act="settings-delete-user-confirm" disabled[a.busy] { "Delete user" }
                 }
             }
             "System" => {
