@@ -106,6 +106,7 @@ impl App {
         self.studio = Default::default();
         match title {
             "Widgets" => studio::init(self),
+            "Discover" => discover::init(self),
             "New app" | "Edit app" | "New group" | "Edit group" | "Favorites" | "Search"
             | "App group" => editors::init(self),
             _ => {}

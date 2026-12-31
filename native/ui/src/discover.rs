@@ -314,6 +314,16 @@ fn homepage_rows(root: &Yaml, category: &str, depth: usize, apps: &mut Vec<Value
     }
 }
 
+/// The server confirmed that no feed exists. One that has not loaded yet may still arrive.
+fn no_feed(a: &App) -> bool {
+    a.no_sources() && !a.feed.is_null()
+}
+
+/// Without a feed there is nothing to suggest, so open on the import, which works by itself.
+pub fn init(a: &mut App) {
+    a.discover.homepage = no_feed(a);
+}
+
 fn homepage(a: &App) -> bool {
     !a.admin() || a.discover.homepage
 }
@@ -679,7 +689,7 @@ fn homepage_intro(a: &App, count: usize) -> Markup {
         format!("{count} new {noun}. Existing URLs and duplicates are hidden.")
     };
     html! {
-        p { "Choose your Homepage services.yaml. Parsing stays in this browser. Widgets, credentials, query strings and fragments are excluded. Review each address before adding it." }
+        p { "Moving from the Homepage dashboard? Choose its services.yaml. Parsing stays in this browser. Widgets, credentials, query strings and fragments are excluded. Review each address before adding it." }
         label.file {
             (icon("FileUp"))
             "Choose services.yaml"
@@ -690,6 +700,14 @@ fn homepage_intro(a: &App, count: usize) -> Markup {
 }
 
 fn suggestions_intro(a: &App, review: &Review<'_>, current_feed: bool) -> Markup {
+    if no_feed(a) {
+        return html! {
+            p { "Suggestions need an optional data source, which is not set up. Lumo never scans your network. " (sources_guide()) }
+            button.primary type="button" disabled[a.busy] data-act="discover-tab" data-id="Homepage" {
+                (icon("FileUp")) "Import from Homepage"
+            }
+        };
+    }
     let count = review.all.len();
     let at = a.feed["at"].as_f64().filter(|at| *at != 0.0);
     let confirmed = confirmed(a);
@@ -743,23 +761,18 @@ fn suggestions_intro(a: &App, review: &Review<'_>, current_feed: bool) -> Markup
     }
 }
 
-fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, current_feed: bool) -> Markup {
+fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, status: Option<&str>) -> Markup {
     let (key, app) = row;
     let name = s(&app["name"]);
     let url = s(&app["url"]);
-    let status = if current_feed {
-        s(&app["status"])
-    } else {
-        "unavailable"
-    };
     let sources = arr(&app["sources"])
         .iter()
         .filter_map(Value::as_str)
         .collect::<Vec<_>>();
     let on = chosen.iter().any(|(id, _)| id == key);
-    let label = description(status);
-    let aria_description = [s(&app["category"]), url, label]
+    let aria_description = [s(&app["category"]), url]
         .into_iter()
+        .chain(status.map(description))
         .chain(sources.iter().copied())
         .collect::<Vec<_>>()
         .join(" · ");
@@ -771,7 +784,10 @@ fn candidate(row: &Row<'_>, chosen: &[Row<'_>], is_locked: bool, current_feed: b
             span.details {
                 b { (name) }
                 small { (url) }
-                small { (status_mark(status, false, false)) (label) " · " (sources.join(" + ")) }
+                small {
+                    @if let Some(status) = status { (status_mark(status, false, false)) (description(status)) " · " }
+                    (sources.join(" + "))
+                }
             }
             span.pick { (icon(if on { "Check" } else { "Plus" })) }
         }
@@ -829,7 +845,9 @@ pub fn render(a: &App) -> Markup {
             }
             div.candidates {
                 @for row in outside.iter().chain(&filtered) {
-                    (candidate(row, &review.chosen, is_locked, current_feed))
+                    // Links from a file are never checked, so they have no status to report.
+                    @let status = (!is_homepage).then(|| if current_feed { s(&row.1["status"]) } else { "unavailable" });
+                    (candidate(row, &review.chosen, is_locked, status))
                 }
                 @if !review.all.is_empty() && filtered.is_empty() {
                     p { "No results. Try a different filter." }
