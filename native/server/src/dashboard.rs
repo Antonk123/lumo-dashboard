@@ -573,27 +573,8 @@ pub struct Dashboards {
 }
 
 impl Dashboards {
-    /// Initialize after authentication has created the users table.
+    /// Initialize after `Auth::open` has migrated the database.
     pub async fn new(pool: SqlitePool) -> Result<Self, sqlx::Error> {
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::raw_sql(
-            "CREATE TABLE IF NOT EXISTS dashboards (
-                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                data TEXT NOT NULL
-            ) STRICT;
-            CREATE TABLE IF NOT EXISTS integration_layouts (
-                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                widgets TEXT NOT NULL
-            ) STRICT;
-            CREATE TABLE IF NOT EXISTS dashboard_layouts_v3 (
-                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-                data TEXT NOT NULL
-            ) STRICT;",
-        )
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-
         // SQLite only compares data_version across calls on the same connection.
         // This connection does no writes, so both our commits and older servers' commits advance it.
         let reader = SqliteConnection::connect_with(&pool.connect_options()).await?;

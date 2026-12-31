@@ -42,6 +42,7 @@ CI (`.github/workflows/delivery.yml`) runs the Python tests, builds the root ima
 ### Server (`native/server/src/`)
 
 - `main.rs` selects an explicit command. `server.rs` owns the Axum app, settings, security headers, health and embedded files. `auth.rs` handles accounts, scrypt, sessions and rate limits. `dashboard.rs` validates layouts, reconciles projections and manages SQLite transactions. `updates.rs` handles feed change notifications.
+- `schema.rs` owns the SQLite tables and the schema version. Change the schema only by adding a step there; `docs/DELIVERY.md` says when a step is compatible with older images.
 - Server code in `native/server/src/` includes HTTP policy, discovery parsing, Watchlist and backup. A new persistent file with user or operator input requires a review of `native/server/src/backup.rs` and `docs/BACKUP.md`.
 - The web process reads snapshots from disk. It never contacts providers, scans the network or holds provider credentials. Keep `collect` and `hermes` separate operator processes.
 - The release build uses only the Rust workspace and its static assets. Node runs test drivers and npm shortcuts. Keep test tooling out of the web image.
