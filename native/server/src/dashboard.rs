@@ -243,11 +243,25 @@ fn project(cards: &[Value]) -> Vec<Value> {
         .collect()
 }
 
+fn valid_discovery_key(value: &Value) -> bool {
+    value.as_str().is_some_and(|key| {
+        key.len() == 64 && key.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+fn hidden_discovery(value: &Value) -> ApiResult<Vec<Value>> {
+    if !valid_selection(value, 512, valid_discovery_key) {
+        return Err(INVALID);
+    }
+    Ok(array(value)?.to_vec())
+}
+
 #[derive(Default)]
 struct CardLayout {
     cards: Vec<Value>,
     groups: Vec<Value>,
     origins: BTreeMap<String, String>,
+    hidden_discovery: Option<Vec<Value>>,
 }
 
 impl CardLayout {
@@ -259,25 +273,31 @@ impl CardLayout {
         let Value::Array(groups) = base.shift_remove("groups")? else {
             return None;
         };
-        // Keep v0/v2 shortcuts unchanged. Only the v3 layout stores import provenance.
+        // Keep discovery preferences and import provenance out of v0/v2.
+        let hidden_discovery = base
+            .shift_remove("hiddenDiscovery")
+            .as_ref()
+            .map(hidden_discovery)
+            .transpose()
+            .ok()?;
         let mut origins = BTreeMap::new();
         for app in base.get_mut("apps")?.as_array_mut()? {
             if let Some(key) = app.as_object_mut()?.shift_remove("discoveryKey") {
-                let key = key.as_str()?;
-                if key.len() != 64 || !key.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+                if !valid_discovery_key(&key) {
                     return None;
                 }
-                origins.insert(app["id"].as_str()?.to_owned(), key.to_owned());
+                origins.insert(app["id"].as_str()?.to_owned(), key.as_str()?.to_owned());
             }
         }
         Some(Self {
             cards,
             groups,
             origins,
+            hidden_discovery,
         })
     }
 
-    fn append(self, base: &mut Value) {
+    fn append(self, base: &mut Value, admin: bool) {
         if let Some(apps) = base["apps"].as_array_mut() {
             for app in apps {
                 if let Some(key) = app["id"].as_str().and_then(|id| self.origins.get(id)) {
@@ -287,6 +307,9 @@ impl CardLayout {
         }
         base["cards"] = Value::Array(self.cards);
         base["groups"] = Value::Array(self.groups);
+        if admin && let Some(keys) = self.hidden_discovery.filter(|keys| !keys.is_empty()) {
+            base["hiddenDiscovery"] = Value::Array(keys);
+        }
     }
 
     fn member_allowed(&self) -> bool {
@@ -328,7 +351,7 @@ impl Update {
 
     fn privileged(&self) -> ApiResult<bool> {
         match &self.layout {
-            Some(layout) => Ok(!layout.member_allowed()),
+            Some(layout) => Ok(layout.hidden_discovery.is_some() || !layout.member_allowed()),
             None => Ok(!array(&self.base["widgets"])?.iter().all(is_base)),
         }
     }
@@ -387,6 +410,7 @@ fn reconcile(base: &Value, saved: Option<CardLayout>, admin: bool) -> ApiResult<
         cards,
         groups,
         origins,
+        hidden_discovery: saved.hidden_discovery,
     })
 }
 
@@ -399,7 +423,8 @@ struct Dashboard {
 impl Dashboard {
     fn into_view(mut self, view: View) -> ApiResult<Value> {
         if view.has_cards() {
-            reconcile(&self.base, self.layout, view == View::AdminCards)?.append(&mut self.base);
+            let admin = view == View::AdminCards;
+            reconcile(&self.base, self.layout, admin)?.append(&mut self.base, admin);
         }
         Ok(self.base)
     }
@@ -438,6 +463,13 @@ impl Dashboard {
             let mut data = json!({ "cards": layout.cards, "groups": layout.groups });
             if !layout.origins.is_empty() {
                 data["origins"] = json!(layout.origins);
+            }
+            if let Some(keys) = layout
+                .hidden_discovery
+                .as_ref()
+                .filter(|keys| !keys.is_empty())
+            {
+                data["hiddenDiscovery"] = json!(keys);
             }
             sqlx::query(
                 "INSERT INTO dashboard_layouts_v3 (user_id, data) VALUES (?, ?)
@@ -667,7 +699,7 @@ async fn save_in_transaction(
     tx: &mut SqliteConnection,
     id: i64,
     admin: bool,
-    update: Update,
+    mut update: Update,
     privileged: bool,
     tag: Option<&str>,
 ) -> ApiResult<Response> {
@@ -677,8 +709,13 @@ async fn save_in_transaction(
         base: mut prior,
         layout: mut saved,
     } = load(&mut *tx, id, view, true).await?;
-    if v3 {
-        reconcile(&prior, saved.take(), admin)?.append(&mut prior);
+    if let Some(layout) = &mut update.layout {
+        let current = reconcile(&prior, saved.take(), admin)?;
+        // Older v3 clients omit this field. Only an explicit [] clears it.
+        if layout.hidden_discovery.is_none() {
+            layout.hidden_discovery = current.hidden_discovery.clone();
+        }
+        current.append(&mut prior, admin);
     }
     if v3 || tag.is_some() {
         if tag != Some(encode(id, &prior)?.1.as_str()) {
@@ -709,7 +746,7 @@ async fn save_in_transaction(
     next.persist(tx, id).await.map_err(|_| INTERNAL)?;
     // Return the accepted PUT document in its request format, without reconciling it again.
     if v3 {
-        next.layout.ok_or(INTERNAL)?.append(&mut next.base);
+        next.layout.ok_or(INTERNAL)?.append(&mut next.base, admin);
     }
     encode(id, &next.base)
 }
@@ -748,6 +785,11 @@ async fn load<'a>(
             let groups = &saved["groups"];
             Ok(CardLayout {
                 cards: array(&saved["cards"])?.to_vec(),
+                hidden_discovery: saved
+                    .get("hiddenDiscovery")
+                    .map(hidden_discovery)
+                    .transpose()
+                    .map_err(|_| INTERNAL)?,
                 origins: saved
                     .get("origins")
                     .map(|v| serde_json::from_value(v.clone()))

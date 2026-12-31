@@ -17,6 +17,7 @@ pub struct State {
     icon: String,
     manual_icon: bool,
     app_error: String,
+    source: Option<String>,
     deleting: bool,
 }
 
@@ -53,6 +54,14 @@ pub fn init(a: &mut App) {
                     .collect();
             }
         }
+        "Review app" => {
+            if let Some(row) = discover::draft(a) {
+                state.name = s(&row["name"]).to_owned();
+                state.url = s(&row["url"]).to_owned();
+                state.category = s(&row["category"]).to_owned();
+                state.icon = discover::guessed_icon(&state.name);
+            }
+        }
         "New app" | "Edit app" => {
             state.icon = "globe".into();
             state.category = "Home".into();
@@ -78,7 +87,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
     match a.panel.as_str() {
         "Favorites" => return handle_favorites(a, e),
         "New group" | "Edit group" => return handle_group(a, e),
-        "New app" | "Edit app" => return handle_app(a, e),
+        "New app" | "Edit app" | "Review app" => return handle_app(a, e),
         "Search" => match (e.kind.as_str(), e.name.as_str()) {
             ("input", "edit-search") if a.query != e.value => {
                 a.query.clone_from(&e.value);
@@ -108,7 +117,7 @@ pub fn render(a: &App) -> Markup {
         "Favorites" => render_favorites(a),
         "App group" => render_folder(a),
         "New group" | "Edit group" => render_group(a),
-        "New app" | "Edit app" => render_app(a),
+        "New app" | "Edit app" | "Review app" => render_app(a),
         "Search" => render_search(a),
         _ => html! {},
     }
@@ -369,6 +378,9 @@ fn handle_app(a: &mut App, e: &Action) -> Effect {
             }
         }
         ("input", "edit-app-url") => a.editors.url.clone_from(&e.value),
+        ("change", "edit-app-source") if a.admin() && app_to_edit(a).is_some() && !a.busy => {
+            a.editors.source = Some(e.value.clone());
+        }
         ("input", "edit-app-category") => a.editors.category.clone_from(&e.value),
         ("input", "edit-app-description") => a.editors.description.clone_from(&e.value),
         ("input", "edit-brand-filter") => a.editors.brand_query.clone_from(&e.value),
@@ -417,16 +429,43 @@ fn save_app(a: &mut App, fields: &Value) -> Effect {
         return Effect::None;
     };
     let existing = app_to_edit(a);
+    let origin = if a.panel == "Review app" {
+        let Some(row) = discover::current_draft(a) else {
+            return Effect::None;
+        };
+        let destination = discover::key_for(&url);
+        if arr(&a.data["apps"])
+            .iter()
+            .any(|app| discover::key_for(s(&app["url"])) == destination)
+        {
+            a.editors.app_error =
+                "This URL is already saved. Edit the existing app instead.".into();
+            return Effect::None;
+        }
+        Some(discover::fingerprint(&discover::key_for(s(&row["url"]))))
+    } else if let Some(app) = existing {
+        let source = effective_source(a, app);
+        if a.editors.source.is_some()
+            && let Some(key) = &source
+            && !source_options(a).iter().any(|(id, _)| id == key)
+        {
+            a.editors.app_error = "Source unavailable. Review the status source again.".into();
+            return Effect::None;
+        }
+        source
+    } else {
+        None
+    };
     let id = existing.map_or_else(uid, |app| s(&app["id"]).to_owned());
     let mut next = json!({
         "id": id, "name": a.editors.name.trim(), "url": url, "category": a.editors.category.trim(),
         "description": a.editors.description.trim(), "icon": a.editors.icon,
     });
+    if let Some(key) = origin {
+        next["discoveryKey"] = json!(key);
+    }
     let mut apps = arr(&a.data["apps"]).to_vec();
     if let Some(app) = apps.iter_mut().find(|app| app["id"] == id) {
-        if let Some(key) = discover::origin_on_edit(a, app, &url) {
-            next["discoveryKey"] = json!(key);
-        }
         *app = next;
     } else {
         apps.push(next);
@@ -464,9 +503,90 @@ fn remove_app(a: &App, id: &str) -> Effect {
     )
 }
 
+fn source_options(a: &App) -> Vec<(String, &Value)> {
+    if !a.admin() || a.feed_failed || a.feed_pending || !fresh(&a.feed) {
+        return vec![];
+    }
+    let mut used: HashSet<_> = arr(&a.data["apps"])
+        .iter()
+        .filter(|app| app["id"] != a.selected)
+        .flat_map(|app| {
+            [
+                discover::fingerprint(&discover::key_for(s(&app["url"]))),
+                s(&app["discoveryKey"]).to_owned(),
+            ]
+        })
+        .collect();
+    arr(&a.feed["apps"])
+        .iter()
+        .filter_map(|row| {
+            let key = discover::fingerprint(&discover::key_for(s(&row["url"])));
+            used.insert(key.clone()).then_some((key, row))
+        })
+        .collect()
+}
+
+fn effective_source(a: &App, app: &Value) -> Option<String> {
+    match a.editors.source.as_deref() {
+        None => discover::origin_on_edit(a, app, a.editors.url.trim()),
+        Some("") => None,
+        Some(key) => Some(key.to_owned()),
+    }
+}
+
+fn status_source(a: &App, app: &Value) -> Markup {
+    let selected = effective_source(a, app).unwrap_or_default();
+    let options = source_options(a);
+    html! {
+        div.source-note {
+            label {
+                "Status source"
+                select aria-label="Status source" data-act="edit-app-source" disabled[a.busy || a.feed_pending] {
+                    option value="" selected[selected.is_empty()] { "Launch URL only" }
+                    @if !selected.is_empty() && options.iter().all(|(key,_)| key != &selected) {
+                        option value=(selected) selected disabled { "Current source unavailable" }
+                    }
+                    @for (key,row) in options {
+                        option value=(&key) selected[key == selected] {
+                            (s(&row["name"])) " · " (s(&row["url"])) " · " (discover::description(s(&row["status"])))
+                        }
+                    }
+                }
+            }
+            small { "If the launch URL has no check, show the linked source’s status. This never starts a new check." }
+        }
+    }
+}
+
+fn review_source(a: &App) -> Markup {
+    html! {
+        div.source-note {
+            @if a.busy {
+                p role="status" { "Saving…" }
+            } @else if let Some(row) = discover::current_draft(a) {
+                @let status = s(&row["status"]);
+                @if discover::from_feed(a) && !fresh(&a.feed) {
+                    b { "Source data is stale" }
+                } @else if status == "unknown" {
+                    b { "No check configured" }
+                    small { "This is a shortcut only. Its availability is unknown." }
+                } @else {
+                    b { "Source: " (discover::description(status)) }
+                }
+                small { (s(&row["url"])) }
+                @if discover::from_feed(a) && !arr(&a.data["apps"]).is_empty() {
+                    button type="button" data-act="discover-link" { "Link to an existing app" (icon("ChevronRight")) }
+                }
+            } @else if a.feed_pending { "Refreshing suggestions…" }
+            @else { p role="alert" { "Suggestion changed. Go back and review it again." } }
+        }
+    }
+}
+
 fn render_app(a: &App) -> Markup {
     let state = &a.editors;
     let initial = app_to_edit(a);
+    let reviewing = a.panel == "Review app";
     let mut categories = vec!["Home", "Media", "Network", "System", "Servers"];
     for entry in arr(&a.data["apps"]) {
         let category = s(&entry["category"]);
@@ -485,6 +605,9 @@ fn render_app(a: &App) -> Markup {
             }
         }
         form data-act="edit-app-save" hidden[state.deleting] style=[state.deleting.then_some("display:none")] {
+            @if reviewing {
+                button type="button" data-act="discover-back" disabled[a.busy] { "Back to Discover" }
+            }
             label {
                 "App name"
                 input name="name" value=(state.name) maxlength="48" required placeholder="Photos" data-act="edit-app-name";
@@ -493,6 +616,14 @@ fn render_app(a: &App) -> Markup {
                 "URL"
                 input name="url" type="url" value=(state.url) autocomplete="off" autocapitalize="none"
                     maxlength="1024" required placeholder="https://photos.example.com" data-act="edit-app-url";
+            }
+            @if reviewing {
+                (review_source(a))
+                @if discover::from_feed(a) {
+                    button type="button" data-act="discover-hide" disabled[discover::current_draft(a).is_none()] { "Hide suggestion" }
+                }
+            } @else if a.admin() {
+                @if let Some(app) = initial { (status_source(a, app)) }
             }
             label {
                 "Category"
@@ -539,7 +670,9 @@ fn render_app(a: &App) -> Markup {
             @if !state.app_error.is_empty() {
                 p role="alert" { (state.app_error) }
             }
-            button.primary disabled[a.busy] { "Save app" }
+            button.primary disabled[a.busy || reviewing && discover::current_draft(a).is_none()] {
+                @if reviewing { "Save & add" } @else { "Save app" }
+            }
             @if initial.is_some() {
                 button.danger type="button" disabled[a.busy] data-act="edit-app-delete" { "Delete app" }
             }

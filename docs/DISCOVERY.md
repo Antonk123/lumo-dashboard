@@ -8,7 +8,13 @@ Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, n
 
 You can change a shortcut's name and launch URL, for example from a local address to a reverse proxy. Discover remembers the original normalized URL as well as the current URL. The inbox, Suggested and Homepage review use the same matching rule. Names alone never match: separate ports and paths can represent distinct instances. Deleting the shortcut releases its original match.
 
-For shortcuts saved before this feature, edit the address while the old URL is still listed in the feed. Lumo cannot infer a link between two unrelated URLs after the original address has already been replaced. If the feed checks only the original endpoint, **Source:** labels its status. This is not a TLS or availability check of the new address. Editing a shortcut never changes the collector's targets.
+Choose **Edit** beside a suggestion or Homepage import, change the name, URL, category, description or icon and choose **Save & add**. This saves one app. Use **Back to Discover** to return without saving, or use **+** and **Add** to take several suggestions as they are.
+
+For administrator accounts:
+
+- If you already saved the DNS address and see the same service at its IP address, use **Edit → Link to an existing app** on that suggestion. Check the URL and choose **Link** beside the right app. This replaces its previous discovery association without changing the shortcut, group or favorites. Lumo cannot infer identity from a name alone.
+- Use **Settings → Apps & groups → Edit → Status source** to change the association or select **Launch URL only** to remove it. Direct checks take precedence. **Source:** labels a result for a linked endpoint, not a TLS or availability check of your new URL. **No check configured** means no result was provided, not that the app is down. Editing a shortcut never changes the collector's targets.
+- **Edit → Hide suggestion** removes an item from Suggested and the dashboard count, not the source. Use **Hidden → Restore** to bring it back. Hiding does not affect a manual Homepage import or another user's dashboard. Layout 3 stores up to 512 endpoint fingerprints in `hiddenDiscovery`, not a copy of the feed. Older layouts omit this list; an explicit empty list clears it.
 
 Layout 3 apps can include a `discoveryKey` (lowercase SHA-256 hex of the normalized original URL). It is a matching hint, not a credential. It is stored by shortcut ID inside the account's existing v3 layout, not in the legacy dashboard row. As with other v3-only settings, avoid editing during rollback: writing with an older image can discard the mapping.
 
