@@ -8,7 +8,8 @@ trap 'rm -f "$backup"; docker compose down -v --remove-orphans' EXIT
 docker compose up --wait --wait-timeout 90 --no-build
 docker compose exec -T lumo /lumo doctor
 node smoke.mjs http://127.0.0.1:3187 "$GITHUB_SHA" 'Delivery test'
-# Enroll through the published port as the README describes, then sign in again after replacement.
+# Enroll through the published port as the README describes and save an app to the dashboard.
+# Every later `login` signs in again and requires that app, after replacement and after restore.
 LUMO_TEST_PASSWORD="$(node -p 'crypto.randomUUID()')"
 LUMO_SETUP_CODE="$(docker compose exec -T lumo cat /app/data/setup-code)"
 export LUMO_TEST_PASSWORD LUMO_SETUP_CODE

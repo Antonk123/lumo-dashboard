@@ -27,12 +27,15 @@ jobs:
       - run: python3 tools/test_collector.py
       - run: python3 -B -m unittest discover -s tools -p test_hermes_handoff.py
       - run: python3 -B tools/test_reconcile.py
+      - run: node ci/readme-commands.mjs
       - name: Build Rust and WebAssembly
         run: docker build --build-arg REVISION="$GITHUB_SHA" -t lumo:test .
       - name: Test the Rust workspace, release API, rollback and browser workflows
         run: NATIVE_IMAGE=lumo:test npm run check
       - name: Test a clean Compose install, replacement and recovery
         run: LUMO_IMAGE=lumo:test bash ci/smoke.sh
+      - name: Upgrade the published release to this build on the same volume
+        run: LUMO_IMAGE=lumo:test bash ci/upgrade.sh
   publish:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
     needs: check
