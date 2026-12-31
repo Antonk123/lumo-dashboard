@@ -72,7 +72,17 @@ fn select_section(a: &mut App, next: Option<&'static str>) -> Effect {
     } else {
         "#settings-heading"
     };
+    if next == Some("account") {
+        return Effect::Account(heading.into());
+    }
     Effect::Focus(heading.into())
+}
+
+/// Returns from an account dialog to where it was opened.
+#[cfg(target_arch = "wasm32")]
+pub fn done(a: &mut App, notice: &str) {
+    a.show(if a.page == "settings" { "" } else { "Account" }, "");
+    a.notice = notice.into();
 }
 
 pub fn handle(a: &mut App, e: &Action) -> Effect {
@@ -97,6 +107,34 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
         ("submit", "settings-create-user") if !a.busy && a.admin() && a.panel == "New user" => {
             return Effect::Create(e.fields.clone());
         }
+        ("submit", "settings-change-password") if !a.busy => {
+            if e.fields["password"] != e.fields["repeat"] {
+                a.error = "The new passwords do not match.".into();
+                return Effect::Focus("dialog [name=repeat]".into());
+            }
+            return Effect::AccountChange(
+                "account/password",
+                json!({
+                    "currentPassword": &e.fields["currentPassword"],
+                    "password": &e.fields["password"],
+                }),
+                "Password changed. Other browsers have been signed out.",
+            );
+        }
+        ("submit", "settings-reset-password") if !a.busy && a.admin() => {
+            return Effect::AccountChange(
+                "users/password",
+                json!({ "username": &a.selected, "password": &e.fields["password"] }),
+                "Password reset. Share the new password with them privately.",
+            );
+        }
+        ("click", "settings-revoke-sessions") if !a.busy => {
+            return Effect::AccountChange(
+                "account/sessions/revoke",
+                json!({}),
+                "Other browsers have been signed out.",
+            );
+        }
         ("click", action) => {
             let target = match action {
                 "settings-add-app" if !a.busy => ("New app", ""),
@@ -114,6 +152,10 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                 "settings-widgets" if !a.busy => ("Widgets", ""),
                 "settings-discover" if !a.busy => ("Discover", ""),
                 "settings-system" if !a.busy || a.panel == "Account" => ("System", ""),
+                "settings-change-password" if !a.busy => ("Change password", ""),
+                "settings-reset-password" if !a.busy && a.admin() => {
+                    ("Reset password", e.id.as_str())
+                }
                 "settings-new-user" if a.admin() && (!a.busy || a.panel == "Account") => {
                     ("New user", "")
                 }
@@ -453,15 +495,44 @@ fn account(a: &App) -> Markup {
         div class="settings-rows" {
             (row(s(&a.user["username"]), if admin { "Owner" } else { "Member" }, html! {}))
             (notice(a))
+            (row("Password", "Changing it signs out your other browsers.", html! {
+                button data-act="settings-change-password" disabled[a.busy] { "Change password" }
+            }))
             @if admin {
                 (row("Users", "Create a standard account with its own private dashboard.", html! {
                     button data-act="settings-new-user" disabled[a.busy] { (icon("UserPlus")) "Create user" }
                 }))
+                @for user in arr(&a.account["users"]).iter().filter(|user| user["username"] != a.user["username"]) {
+                    @let name = s(&user["username"]);
+                    @if user["role"] == "admin" {
+                        (row(name, "Administrator. Password reset is a server command.", html! {}))
+                    } @else {
+                        (row(name, "Standard account", html! {
+                            button aria-label=(format!("Reset password for {name}"))
+                                data-act="settings-reset-password" data-id=(name) disabled[a.busy] { "Reset password" }
+                        }))
+                    }
+                }
             }
+            (row("Other browsers", &other_sessions(&a.account), html! {
+                button aria-label="Sign out other browsers" data-act="settings-revoke-sessions"
+                    disabled[a.busy || a.account["otherSessions"] == 0] { "Sign out" }
+            }))
             (row("Session", "End your current browser session.", html! {
                 button data-act="settings-logout" disabled[a.busy] { (icon("LogOut")) "Sign out" }
             }))
         }
+    }
+}
+
+fn other_sessions(account: &Value) -> String {
+    match account["otherSessions"].as_u64() {
+        Some(0) => "You are not signed in anywhere else.".into(),
+        Some(n) => format!(
+            "You are signed in to {}.",
+            count(n as usize, "other browser", "other browsers")
+        ),
+        None => "End your sessions on other devices.".into(),
     }
 }
 
@@ -489,6 +560,16 @@ fn credentials(create: bool) -> Markup {
     }
 }
 
+fn new_password(label: &str, name: &str) -> Markup {
+    html! {
+        label {
+            (label)
+            input name=(name) type="password" minlength="12" maxlength="128" required
+                autocomplete="new-password" placeholder="At least 12 characters";
+        }
+    }
+}
+
 pub fn panel(a: &App) -> Markup {
     html! {
         @match a.panel.as_str() {
@@ -496,6 +577,7 @@ pub fn panel(a: &App) -> Markup {
                 p { "Signed in as " b { (s(&a.user["username"])) } " · " (s(&a.user["role"])) }
                 (notice(a))
                 (appearance(a))
+                button class="result" data-act="settings-change-password" disabled[a.busy] { (icon("Pencil")) "Change password" }
                 @if a.admin() {
                     button class="result" data-act="settings-new-user" { (icon("UserPlus")) "Create user" }
                 }
@@ -507,6 +589,31 @@ pub fn panel(a: &App) -> Markup {
                     p { "Create a standard account with its own private dashboard." }
                     (credentials(true))
                     button type="submit" class="primary" disabled[a.busy] { "Create user" }
+                }
+            }
+            "Change password" => {
+                form data-act="settings-change-password" {
+                    p { "This signs out your other browsers." }
+                    // Lets password managers update the right entry.
+                    input type="hidden" name="username" autocomplete="username" value=(s(&a.user["username"]));
+                    label {
+                        "Current password"
+                        input name="currentPassword" type="password" minlength="12" maxlength="128" required autocomplete="current-password";
+                    }
+                    (new_password("New password", "password"))
+                    (new_password("Repeat new password", "repeat"))
+                    button type="submit" class="primary" disabled[a.busy] { "Save password" }
+                }
+            }
+            "Reset password" => {
+                form data-act="settings-reset-password" {
+                    p { "Choose a temporary password for " b { (&a.selected) } ". They are signed out everywhere and can change it after signing in." }
+                    label {
+                        "Temporary password"
+                        input name="password" required minlength="12" maxlength="128" autocomplete="off"
+                            autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="At least 12 characters";
+                    }
+                    button type="submit" class="primary" disabled[a.busy] { "Reset password" }
                 }
             }
             "System" => {
@@ -571,6 +678,9 @@ pub fn welcome(a: &App) -> Markup {
                     button type="submit" disabled[a.busy] class="primary" {
                         (if setup { "Create account" } else { "Sign in" })
                         (icon("ChevronRight"))
+                    }
+                    @if !setup {
+                        small { "Forgot your password? Ask an administrator to reset it. Administrators can run " code { "lumo admin reset-password" } " on the server." }
                     }
                 }
             }

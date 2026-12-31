@@ -1,6 +1,7 @@
 .settings-trigger { gap: 7px; color: white; border-color: #ffffff30; background: #12183270; }
 .attention-host { display: contents; }
 .attention-host.settings-attention > section { display: none; }
+.dialog-error { display: contents; }
 .settings-page { margin-top: 40px; }
 .settings-intro { margin-bottom: 25px; }
 .settings-intro h1 { font-size: clamp(32px, 5vw, 48px); line-height: 1.05; letter-spacing: -.05em; margin: 7px 0 10px; }

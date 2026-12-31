@@ -24,6 +24,8 @@ pub use serde_json::{Value, json};
 pub struct App {
     pub needs_setup: bool,
     pub user: Value,
+    /// Loaded when Settings → Account opens.
+    pub account: Value,
     pub data: Value,
     pub feed: Value,
     pub metrics: Value,
@@ -64,6 +66,10 @@ pub enum Effect {
     Focus(String),
     Logout,
     Create(Value),
+    /// Load the account details, then focus this selector.
+    Account(String),
+    /// Send a change to an account endpoint and show the notice when it succeeds.
+    AccountChange(&'static str, Value, &'static str),
     Open(String),
     Login(Value),
     Attention(u64, String, String, Value, String),
@@ -129,12 +135,15 @@ impl App {
                             h2 id="dialog-title"{(&self.panel)}
                             button.bare aria-label="Close" data-act="close" disabled[self.busy]{(icon("X"))}
                         }
-                        @if !self.error.is_empty(){p role="alert"{(&self.error)}}
+                        // Always present, so that an error does not make the reconciler replace the form.
+                        div.dialog-error {
+                            @if !self.error.is_empty(){p role="alert"{(&self.error)}}
+                        }
                         @match self.panel.as_str(){
                             "Widgets" => (studio::render(self)),
                             "Discover" => (discover::render(self)),
                             "Link existing app" => (discover::link_panel(self)),
-                            "Account"|"New user"|"System" => (settings::panel(self)),
+                            "Account"|"New user"|"Change password"|"Reset password"|"System" => (settings::panel(self)),
                             _ => (editors::render(self)),
                         }
                     }

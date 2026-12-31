@@ -816,6 +816,63 @@ test('only admins can create accounts, always as regular users', async (t) => {
   assert.equal((await f.get('session', cookie)).json().user.role, 'admin');
 });
 
+test('changing a password needs the current one, rotates the session and ends the others', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const other = cookieOf(await f.send('login', f.admin));
+  const password = randomBytes(16).toString('hex');
+  denied(await f.send('account/password', { currentPassword: f.admin.password, password }), 401);
+  denied(await f.send('account/password', { currentPassword: 'not-the-password', password }, { cookie }), 403);
+  denied(await f.send('account/password', { password }, { cookie }), 403);
+  denied(await f.send('account/password', { currentPassword: f.admin.password, password: 'short' }, { cookie }), 400);
+  assert.equal((await f.get('account', other)).json().otherSessions, 1);
+  const changed = await f.send('account/password', { currentPassword: f.admin.password, password }, { cookie });
+  const fresh = cookieOf(changed);
+  assert.notEqual(fresh, cookie);
+  assert.equal(changed.json().otherSessions, 0);
+  for (const old of [cookie, other]) denied(await f.get('account', old), 401);
+  assert.equal((await f.get('account', fresh)).statusCode, 200);
+  denied(await f.send('login', f.admin), 401);
+  cookieOf(await f.send('login', { ...f.admin, password }));
+  for (let i = 0; i < 3; i++) await f.send('account/password', {}, { cookie: fresh });
+  denied(await f.send('account/password', {}, { cookie: fresh }), 429);
+});
+
+test('signing out other browsers keeps this session and other accounts', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const other = cookieOf(await f.send('login', f.admin));
+  const member = cookieOf(await f.send('login', await addMember(f, cookie)));
+  denied(await f.send('account/sessions/revoke', {}), 401);
+  const result = await f.send('account/sessions/revoke', {}, { cookie });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json().otherSessions, 0);
+  denied(await f.get('account', other), 401);
+  assert.equal((await f.get('account', cookie)).statusCode, 200);
+  assert.deepEqual((await f.get('account', member)).json(), { otherSessions: 0 }, 'members never receive the account list');
+});
+
+test('admins reset standard accounts only', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const member = await addMember(f, cookie);
+  const session = cookieOf(await f.send('login', member));
+  assert.deepEqual((await f.get('account', cookie)).json().users, [
+    { username: f.admin.username, role: 'admin' }, { username: member.username, role: 'user' },
+  ]);
+  const reset = { username: member.username, password: randomBytes(16).toString('hex') };
+  denied(await f.send('users/password', reset), 401);
+  denied(await f.send('users/password', reset, { cookie: session }), 403);
+  denied(await f.send('users/password', { ...reset, password: 'short' }, { cookie }), 400);
+  denied(await f.send('users/password', { ...reset, username: 'unknown' }, { cookie }), 404);
+  denied(await f.send('users/password', { ...reset, username: f.admin.username }, { cookie }), 404);
+  assert.equal((await f.send('users/password', reset, { cookie })).statusCode, 200);
+  denied(await f.get('account', session), 401);
+  denied(await f.send('login', member), 401);
+  cookieOf(await f.send('login', reset));
+  assert.equal((await f.get('account', cookie)).statusCode, 200);
+});
+
 const defaults = { apps: [], favorites: [], widgets: ['apps', 'favorites', 'system'], theme: 'dark' };
 const item = {
   id: 'media-1',

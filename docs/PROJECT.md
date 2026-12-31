@@ -19,6 +19,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - **Widgets → Library** previews each permitted card and its details before adding it. Network trends, per-resolver counts and active playback depend on the optional [operator feed](DISCOVERY.md). Four-card pages use two or four columns.
 - Overview widgets and drive cards adjust to the available space. Mobile fits up to three tiles per row. Wider cards can show more readings and charts. Open tiles for full readings and settings. Storage and Proxmox stay visible while paging.
 - The [local Rust admin command](../native/README.md#manage-administrators) grants or revokes administrator access for existing accounts. A role change signs out that account.
+- **Settings → Account** changes your password, signs out your other browsers and, for administrators, lists accounts and resets standard ones. An administrator who is locked out uses the [host command](../native/README.md#reset-a-forgotten-password). Changing or resetting a password ends the account's other sessions.
 - The database has a [schema version](DELIVERY.md#database-schema-version). Older databases are upgraded at startup, and a database that is too new for the installed image is refused instead of being misread.
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
@@ -38,7 +39,7 @@ Track new items as GitHub issues and link them here while they are the current f
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
 - Rehearse an upgrade and an image rollback with real writes in a disposable environment. CI already restores a backup on an empty volume.
 - Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.
-- No password recovery in the interface yet.
+- Accounts cannot be deleted yet.
 
 ## How decisions are recorded
 
