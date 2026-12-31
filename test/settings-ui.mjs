@@ -141,8 +141,9 @@ try {
     const collector = sourceRow('Collector');
     await rm(feedPath);
     assert.equal((await visitSources()).state, 'missing');
-    await collector.getByText('No snapshot', { exact: true }).waitFor();
-    await collector.getByText('No snapshot received.').waitFor();
+    await collector.getByText('Not set up', { exact: true }).waitFor();
+    assert.equal(await sourceRow('Uptime Kuma').count(), 0);
+    assert.equal(await sourceRow('qBittorrent').count(), 0);
     await writeFeed({}, Date.now() - 600_000);
     assert.equal((await visitSources()).state, 'stale');
     await collector.getByText('Stale', { exact: true }).waitFor();

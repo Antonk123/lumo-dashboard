@@ -171,6 +171,36 @@ fn feed(a: &App) -> &Value {
     }
 }
 
+/// Whether the current feed can fill this card. An unreadable or outdated feed cannot
+/// answer that, so its cards stay where they are.
+fn supplied(a: &App, kind: &str) -> bool {
+    if base(kind) {
+        return true;
+    }
+    if a.no_sources() {
+        return false;
+    }
+    if a.feed_failed || !fresh(&a.feed) {
+        return true;
+    }
+    let any = |group: &str, keys: &[&str]| keys.iter().any(|key| !a.feed[group][*key].is_null());
+    let listed = |key: &str| !arr(&a.feed[key]).is_empty();
+    match kind {
+        "unifi" => any("metrics", &["clients", "devices"]) || any("stats", &["downloadMbps"]),
+        "plex" => any("metrics", &["streams", "plays"]),
+        "uptime" => listed("monitors"),
+        "cluster" => listed("clusters"),
+        "ha" => any("metrics", &["lights", "entities"]) || listed("sensors"),
+        "wan" => any("stats", &["downloadMbps", "uploadMbps", "latencyMs"]),
+        "dns" => any("stats", &["blockedPercent"]) || listed("resolvers"),
+        "containers" => any("stats", &["running", "stopped"]),
+        "download" => any("stats", &["downloadBps", "queued"]),
+        "weather" => any("stats", &["temperatureC"]),
+        "backup" => any("stats", &["backupOk", "backupFailed"]),
+        _ => true,
+    }
+}
+
 impl State {
     fn open(a: &App) -> Self {
         let admin = a.admin();
@@ -798,10 +828,31 @@ fn my_widgets(state: &State) -> Markup {
     }
 }
 
-fn library(state: &State, full: bool) -> Markup {
+fn library(a: &App, state: &State, full: bool) -> Markup {
+    let (ready, waiting): (Vec<_>, Vec<_>) = LIBRARY
+        .iter()
+        .filter(|widget| state.admin || base(widget.kind))
+        .partition(|widget| supplied(a, widget.kind));
+    html! {
+        (library_cards(state, &ready, full))
+        @if !waiting.is_empty() {
+            @if a.no_sources() {
+                p { "Cards for services such as Plex, Home Assistant and Proxmox appear here when you connect a data source. " (sources_guide()) }
+            } @else {
+                section {
+                    h3 { "Waiting for data" }
+                    p { "Your collector does not report these yet. The cards stay empty until it does." }
+                }
+                (library_cards(state, &waiting, full))
+            }
+        }
+    }
+}
+
+fn library_cards(state: &State, widgets: &[&Widget], full: bool) -> Markup {
     html! {
         div class="ws-library" {
-            @for widget in LIBRARY.iter().filter(|widget| state.admin || base(widget.kind)) {
+            @for widget in widgets {
                 @let count = state.draft.iter().filter(|card| card["type"] == widget.kind).count();
                 @let detail = if count == 0 { widget.detail.into() } else { format!("{count} added · Add another") };
                 div class="ws-choice" {
@@ -861,7 +912,7 @@ pub fn render(a: &App) -> Markup {
                         @if full { p { "32 widget limit. Remove a widget to add another." } }
                         @if state.browse {
                             p { "Select a name to preview or + to add." }
-                            (library(state, full))
+                            (library(a, state, full))
                         } @else {
                             p { "Up to six cards per page. Pinned cards stay visible." }
                             (my_widgets(state))
@@ -947,6 +998,31 @@ mod tests {
         assert!(!markup.contains("Add Uptime Kuma"));
         assert!(!markup.contains("Add Home Assistant"));
         assert!(markup.contains("1 added · Add another"));
+    }
+
+    #[test]
+    fn library_follows_what_the_feed_supplies() {
+        let library = |feed: Value, failed: bool| {
+            let mut a = app(true, json!([]));
+            a.feed = feed;
+            a.feed_failed = failed;
+            a.show("Widgets", "");
+            click(&mut a, "studio-library", "", "");
+            render(&a).into_string()
+        };
+        let none = library(json!({"state":"missing", "at":null}), false);
+        assert!(none.contains("Add Storage") && none.contains("when you connect a data source"));
+        assert!(!none.contains("Add Plex") && !none.contains("Waiting for data"));
+
+        let partial = library(json!({"state":"fresh", "at":now(), "metrics":{"streams":0}}), false);
+        let (ready, waiting) = partial.split_once("Waiting for data").expect("both groups");
+        assert!(ready.contains("Add Plex") && !ready.contains("Add Weather"));
+        assert!(waiting.contains("Add Weather") && !waiting.contains("Add Storage"));
+
+        for (feed, failed) in [(json!({"state":"stale", "at":1}), false), (Value::Null, true)] {
+            let unknown = library(feed, failed);
+            assert!(unknown.contains("Add Weather") && !unknown.contains("Waiting for data"));
+        }
     }
 
     #[test]

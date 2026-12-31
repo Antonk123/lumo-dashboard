@@ -197,6 +197,7 @@ test('attention is private and opt-in; its watchlist survives restart independen
   assert.deepEqual(initial.json().checks, []);
   assert.equal(initial.json().available.length, 3);
   assert.equal(initial.json().agentAvailable, false);
+  assert.equal(initial.json().agentConfigured, false);
   const dashboard = (await f.get('dashboard?layout=3', owner)).body;
   const selected = ['backup', 'disk:v1', 'monitor:m1'];
   const save = await watchSave(f, owner, selected);
@@ -658,6 +659,7 @@ test('attention Hermes ignores a linked spool directory and does not create it o
   await symlink(target,join(f.dir,'attention-hermes'));
   const info=(await f.get('attention',cookie)).json();
   assert.equal(info.agentAvailable,false);
+  assert.equal(info.agentConfigured,true);
   denied(await f.send('attention/hermes',{key:'monitor:m1',message:'What can I check?',context:info.checks[0].shareContext,contextTag:info.checks[0].contextTag},{cookie}),503);
   await assert.rejects(stat(join(target,'request.json')), {code:'ENOENT'});
 });

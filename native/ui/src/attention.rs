@@ -209,6 +209,11 @@ impl State {
         }
     }
 
+    // An installation without the handoff has nothing to repair, so it shows no agent controls.
+    fn agent_configured(&self) -> bool {
+        self.body()["agentConfigured"] != false
+    }
+
     fn composer_key(&self) -> Option<&str> {
         self.composer.as_ref().map(|composer| s(&composer["key"]))
     }
@@ -245,6 +250,16 @@ impl State {
 
 fn mounted(a: &App) -> bool {
     a.admin() && matches!(a.page.as_str(), "" | "home" | "settings")
+}
+
+/// Without an operator feed there is nothing to choose. Saved checks, requests and errors
+/// still need the strip.
+fn idle(a: &App) -> bool {
+    let state = &a.attention;
+    a.no_sources()
+        && state.error.is_empty()
+        && arr(&state.body()["selected"]).is_empty()
+        && state.body()["job"].is_null()
 }
 
 fn active(a: &App) -> bool {
@@ -1155,7 +1170,7 @@ fn detail_body(
             }
         }
         @if !job.is_null() && s(&job["key"]) == key { (hermes_result(job, None, false)) }
-        @if !agent_problem.is_empty() { p.attention-agent-hint id=(AGENT_HINT) { (agent_problem) } }
+        @if state.agent_configured() && !agent_problem.is_empty() { p.attention-agent-hint id=(AGENT_HINT) { (agent_problem) } }
     }
 }
 
@@ -1232,6 +1247,15 @@ pub fn render(a: &App) -> Markup {
     let snapshot_at =
         millis(&view["snapshotAt"]).or_else(|| check.and_then(|check| millis(&check["at"])));
     let agent_problem = state.agent_problem();
+    html! {
+        @if !idle(a) { (strip(state, &head)) }
+        @if let Some(panel) = &state.panel {
+            (dialog(state, panel, &head, &rows, check, snapshot_at, agent_problem))
+        }
+    }
+}
+
+fn strip(state: &State, head: &Headline) -> Markup {
     let described_by = if head.count.is_some() {
         format!("{SUMMARY_ID} {COUNT_ID}")
     } else {
@@ -1253,9 +1277,6 @@ pub fn render(a: &App) -> Markup {
                 data-act="attention-gear" disabled[state.view.is_none()] {
                 (icon("Settings2"))
             }
-        }
-        @if let Some(panel) = &state.panel {
-            (dialog(state, panel, &head, &rows, check, snapshot_at, agent_problem))
         }
     }
 }
@@ -1324,8 +1345,10 @@ fn dialog(
                         (composer_footer(state, agent_problem))
                     } @else {
                         @if check.is_some() {
-                            button type="button" data-act="attention-compose" disabled[!agent_problem.is_empty()]
-                                aria-describedby=[(!agent_problem.is_empty()).then_some(AGENT_HINT)] { "Ask Hermes" }
+                            @if state.agent_configured() {
+                                button type="button" data-act="attention-compose" disabled[!agent_problem.is_empty()]
+                                    aria-describedby=[(!agent_problem.is_empty()).then_some(AGENT_HINT)] { "Ask Hermes" }
+                            }
                         } @else if !result {
                             button type="button" data-act="attention-edit" disabled[state.view.is_none()] {
                                 (icon("Settings2")) "Edit watchlist"
@@ -1341,9 +1364,29 @@ fn dialog(
 
 pub fn settings(a: &App) -> Markup {
     html! {
-        @if a.admin() {
+        @if a.admin() && !idle(a) {
             button.primary id=(SETTINGS_BUTTON) type="button" aria-haspopup="dialog" data-act="attention-settings" disabled[a.busy] {
                 (if a.attention.settings_error.is_empty() { "Edit watchlist" } else { "Retry watchlist" })
+            }
+        }
+    }
+}
+
+pub fn settings_summary(a: &App) -> Markup {
+    html! {
+        div.settings-row {
+            div {
+                strong { "Needs attention" }
+                @if idle(a) {
+                    small { "Optional. Connect a data source to choose service, storage and backup checks. " (sources_guide()) }
+                } @else {
+                    small {
+                        "Choose individual service, storage and backup checks."
+                        @if a.attention.view.is_some() && a.attention.agent_configured() {
+                            " Send a check to Hermes from its status detail on Home."
+                        }
+                    }
+                }
             }
         }
     }
@@ -1504,6 +1547,49 @@ mod tests {
             "\"saved\"".into(),
         );
         assert!(matches!(a.attention.panel, Some(Panel::List)));
+    }
+
+    #[test]
+    fn a_plain_installation_shows_no_strip_or_hermes_controls() {
+        let mut a = app("home");
+        a.feed = json!({"state": "missing", "at": null});
+        assert!(render(&a).into_string().is_empty());
+        let mut empty = view(&[], "", "");
+        empty["available"] = json!([]);
+        empty["agentAvailable"] = json!(false);
+        empty["agentConfigured"] = json!(false);
+        let (id, _, _) = request(refresh(&mut a), "attention", "GET");
+        response(&mut a, id, 200, empty, "\"v1\"".into());
+        assert!(render(&a).into_string().is_empty());
+        assert!(settings(&a).into_string().is_empty());
+        assert!(!settings_summary(&a).into_string().contains("Hermes"));
+
+        // An unreadable watchlist or feed is a problem to report, not a clean start.
+        a.attention.error = "Unable to read watchlist.".into();
+        assert!(render(&a).into_string().contains("attention-strip"));
+        a.attention.error.clear();
+        a.feed_failed = true;
+        assert!(render(&a).into_string().contains("attention-strip"));
+    }
+
+    #[test]
+    fn hermes_controls_need_a_configured_handoff_and_explain_an_outage() {
+        for (configured, shown) in [(false, false), (true, true)] {
+            let mut a = app("home");
+            a.feed = json!({"state": "missing"});
+            let mut body = view(&["monitor:a"], "Alert: Example", "preview-tag");
+            body["agentAvailable"] = json!(false);
+            body["agentConfigured"] = json!(configured);
+            let (id, _, _) = request(refresh(&mut a), "attention", "GET");
+            response(&mut a, id, 200, body, "\"v1\"".into());
+            action(&mut a, "attention-open");
+            event(&mut a, "attention-detail", "click", "monitor:a", "", false);
+            let page = render(&a).into_string();
+            assert!(page.contains("attention-strip"), "saved checks keep the strip");
+            assert_eq!(page.contains("Ask Hermes"), shown);
+            assert_eq!(page.contains("Hermes integration is unavailable"), shown);
+            assert!(matches!(action(&mut a, "attention-compose"), Effect::None));
+        }
     }
 
     #[test]

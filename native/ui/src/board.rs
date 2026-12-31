@@ -207,7 +207,7 @@ fn row(a: &App, app: &Value, statuses: &HashMap<String, &str>) -> Markup {
                             (description)
                         }
                     }
-                    @if a.admin() {
+                    @if a.admin() && !a.no_sources() {
                         @let target = fingerprint(&key_for(raw_url));
                         @let direct = statuses.get(&target).copied();
                         @let key = s(&app["discoveryKey"]);

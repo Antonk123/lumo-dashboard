@@ -1,6 +1,6 @@
 # Lumo → Hermes question handoff
 
-The handoff is off by default. Lumo queues one request only when an admin sends the editable question for a saved check and the operator has published a fresh heartbeat. Opening the composer, choosing a suggestion or polling does not submit a question. It is not a continuation or a DM. Results go back to Lumo. Nothing here installs a timer, touches the live data volume, or changes Hermes services, config, or approvals.
+The handoff is off by default, and Lumo shows no Hermes controls until the operator creates the `attention-hermes` directory. If the directory exists without a fresh heartbeat, **Ask Hermes** stays visible but disabled. Lumo queues one request only when an admin sends the editable question for a saved check and the operator has published a fresh heartbeat. Opening the composer, choosing a suggestion or polling does not submit a question. It is not a continuation or a DM. Results go back to Lumo. Nothing here installs a timer, touches the live data volume, or changes Hermes services, config, or approvals.
 
 ## Fixed spool protocol
 
