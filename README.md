@@ -92,6 +92,8 @@ docker compose exec -T lumo /lumo backup create > lumo-backup.json.gz
 
 The file holds accounts and dashboards, including password hashes, so store it privately and on another machine. [Backup and restore](docs/BACKUP.md) covers verification, scheduling and restoring. For the local build described below, add `-f compose.local.yaml` after `docker compose`.
 
+**Export dashboard** under **Settings → Dashboard** is not a replacement for `/lumo backup`: the file is a copy of [one account's dashboard](docs/WIDGETS.md#export-and-import-a-dashboard) only.
+
 ## Optional parts
 
 Lumo works without any of these. All three are for administrators.

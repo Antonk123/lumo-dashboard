@@ -20,7 +20,7 @@ const SECTIONS: &[Section] = &[
     Section {
         id: "dashboard",
         title: "Dashboard",
-        description: "Widget Studio and appearance",
+        description: "Widgets, appearance, export and import",
         icon: "Grid2X2",
     },
     Section {
@@ -103,6 +103,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             return Effect::Save(json!({ "theme": &e.id }), false);
         }
         ("click", "settings-logout") if !a.busy => return Effect::Logout,
+        ("click", "settings-export") if !a.busy && a.data.is_object() => return Effect::Export,
         ("submit", "settings-login") if !a.busy => return Effect::Login(e.fields.clone()),
         ("submit", "settings-create-user") if !a.busy && a.admin() && a.panel == "New user" => {
             return Effect::Create(e.fields.clone());
@@ -162,6 +163,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                     ("App order", "")
                 }
                 "settings-widgets" if !a.busy => ("Widgets", ""),
+                "settings-import" if !a.busy && a.data.is_object() => ("Import dashboard", ""),
                 "settings-discover" if !a.busy => ("Discover", ""),
                 "settings-system" if !a.busy || a.panel == "Account" => ("System", ""),
                 "settings-change-password" if !a.busy => ("Change password", ""),
@@ -339,7 +341,7 @@ fn apps(a: &App) -> Markup {
     }
 }
 
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -369,6 +371,12 @@ fn dashboard(a: &App) -> Markup {
                 small { "Applies to this profile." }
                 (appearance(a))
             }
+            (row("Export", "Download your apps, groups, favorites, cards and theme as a file.", html! {
+                button data-act="settings-export" disabled[a.busy || !a.data.is_object()] { "Export dashboard" }
+            }))
+            (row("Import", "Replace your dashboard with an exported file.", html! {
+                button data-act="settings-import" disabled[a.busy || !a.data.is_object()] { "Import dashboard" }
+            }))
         }
     }
 }

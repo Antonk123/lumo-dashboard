@@ -82,17 +82,22 @@ fn bind(model: Model) {
                     };
                     input.set_value("");
                     action.extra = file.name();
+                    let limit = if action.name == "transfer-file" {
+                        transfer::FILE_LIMIT as f64
+                    } else {
+                        524288.0
+                    };
                     dispatch(
                         model,
                         Action {
-                            name: "discover-file-start".into(),
+                            name: format!("{}-start", action.name),
                             kind: "change".into(),
                             ..Default::default()
                         },
                     );
                     let epoch = GENERATION.get();
                     spawn_local(async move {
-                        let text = if file.size() <= 524288.0 {
+                        let text = if file.size() <= limit {
                             JsFuture::from(file.text())
                                 .await
                                 .ok()
@@ -106,7 +111,7 @@ fn bind(model: Model) {
                         if let Some(text) = text {
                             action.value = text
                         } else {
-                            action.name = "discover-file-error".into()
+                            action.name.push_str("-error")
                         }
                         dispatch(model, action)
                     });
@@ -387,6 +392,34 @@ fn perform(model: Model, effect: Command) {
         Command::None => (),
         Command::Focus(selector) => dom::focus(selector),
         Command::Feed => sample(model, true),
+        Command::Export => {
+            model.update(|a| a.error.clear());
+            let epoch = GENERATION.get();
+            spawn_local(async move {
+                // Read again, so the file is not older than what another tab has saved.
+                let (status, data, _) =
+                    request("dashboard?layout=3", "GET", &Value::Null, "").await;
+                if epoch != GENERATION.get() {
+                    return;
+                }
+                if status == 401 {
+                    signed_out(model);
+                    return;
+                }
+                let failed = if status != 200 {
+                    Some(error(status, &data))
+                } else {
+                    let at = String::from(js_sys::Date::new_0().to_iso_string());
+                    let name = format!("lumo-dashboard-{}.json", &at[..10]);
+                    download(&name, &transfer::export(&data, &at))
+                        .err()
+                        .map(|_| "Could not create the file.".into())
+                };
+                if let Some(message) = failed {
+                    model.update(|a| a.error = message);
+                }
+            });
+        }
         Command::Account(focus) => {
             if !focus.is_empty() {
                 dom::focus(focus);
@@ -543,6 +576,21 @@ fn perform(model: Model, effect: Command) {
             });
         }
     }
+}
+fn download(name: &str, text: &str) -> Result<(), JsValue> {
+    let parts = js_sys::Array::of1(&text.into());
+    let blob = web_sys::Blob::new_with_str_sequence(&parts)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link = doc().create_element("a")?;
+    link.set_attribute("href", &url)?;
+    link.set_attribute("download", name)?;
+    link.unchecked_into::<HtmlElement>().click();
+    // The browser reads the file after the click returns.
+    Timeout::new(60_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
+    Ok(())
 }
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {
