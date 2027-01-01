@@ -452,6 +452,14 @@ try {
     // Saved out of app order on purpose: reordering apps must not change how the group looks.
     groups: [{ id: 'pair', name: 'Pair', items: ['charlie', 'alpha'] }],
   }), 200);
+  // v0.1, v0.2 and the current client each read their own representation.
+  const expectSaved = async (ids) => {
+    for (const query of ['', '?layout=2', '?layout=3']) {
+      assert.deepEqual(await p.evaluate(async (query) =>
+        (await (await fetch('/api/dashboard' + query)).json()).apps.map((app) => app.id), query),
+      ids, `app order in /api/dashboard${query}`);
+    }
+  };
   const order = p.locator('dialog .favorite-row b');
   const expectNames = async (locator, names) => {
     for (const [i, name] of names.entries()) await locator.nth(i).getByText(name, { exact: true }).waitFor();
@@ -488,8 +496,11 @@ try {
   // A save in flight marks the arrows busy and ignores a second press.
   const release = Promise.withResolvers();
   const puts = [];
+  const countPut = (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dashboard') puts.push(request.method());
+  };
+  p.on('request', countPut);
   await p.route((url) => url.pathname === '/api/dashboard', async (route) => {
-    puts.push(route.request().method());
     await release.promise;
     await route.continue();
   }, { times: 1 });
@@ -500,7 +511,10 @@ try {
   release.resolve();
   await expectNames(order, ['Alpha', 'Delta', 'Bravo', 'Charlie']);
   await focused('Move Delta up');
-  assert.deepEqual(puts, ['PUT']);
+  await p.locator('dialog .sheet-results[aria-busy=false]').waitFor();
+  await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  p.off('request', countPut);
+  assert.deepEqual(puts, ['PUT'], 'one save per accepted press');
   await p.keyboard.press('Space');
   await expectNames(order, ['Delta', 'Alpha', 'Bravo', 'Charlie']);
   await focused('Move Delta down');
@@ -510,15 +524,12 @@ try {
   await button('Close');
   await p.reload();
   const reordered = await read();
-  assert.deepEqual(reordered.apps.map((app) => app.id), ['delta', 'bravo', 'alpha', 'charlie']);
+  await expectSaved(['delta', 'bravo', 'alpha', 'charlie']);
   assert.deepEqual(reordered.favorites, ['delta', 'alpha']);
   assert.deepEqual(reordered.groups[0].items, ['charlie', 'alpha']);
   const titles = p.locator('.catalog article b');
   await expectNames(titles, ['Delta', 'Bravo']);
   await expectGroup(mosaic);
-  await button('Media');
-  await expectNames(titles, ['Alpha', 'Charlie']);
-  await button('All');
   await p.keyboard.press('Control+k');
   await expectNames(p.locator('dialog a.result b'), ['Delta', 'Bravo', 'Alpha', 'Charlie']);
   await p.keyboard.press('Escape');
@@ -541,8 +552,15 @@ try {
   await expectNames(order, ['Delta', 'Bravo', 'Charlie', 'Alpha']);
   await button('Close');
   await p.reload();
+  await expectSaved(['delta', 'bravo', 'charlie', 'alpha']);
+  await openOrder();
+  await expectNames(order, ['Delta', 'Bravo', 'Charlie', 'Alpha']);
+  await button('Close');
   await button('Home');
   await expectGroup(mosaic);
+  // The Media apps have now swapped places, so the filtered view has to follow the saved order.
+  await button('Media');
+  await expectNames(titles, ['Charlie', 'Alpha']);
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await p.reload();
