@@ -58,11 +58,11 @@ jobs:
           outputs: type=cacheonly
           cache-from: type=gha,scope=lumo-amd64
   # Each platform on its own hardware, pushed by digest without a tag. Nothing is
-  # named here, so these jobs need no queue.
+  # named here, so these jobs need no queue. They start beside the tests to save
+  # time; publish waits for both, so a failed test leaves only untagged digests.
   build:
     name: build (${{ matrix.arch }})
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
-    needs: check
     strategy:
       matrix:
         include:
@@ -184,7 +184,7 @@ jobs:
         run: LUMO_IMAGE=lumo:test bash ci/rollback.sh
   publish:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One publish at a time per branch, in order. A waiting one is not replaced.
