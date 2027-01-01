@@ -24,7 +24,11 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 
-pub const LIFETIME: u64 = 12 * 60 * 60;
+pub const LIFETIME: u64 = 30 * 24 * 60 * 60;
+// A session in use is renewed once it was issued or renewed longer ago than this.
+const RENEW_AFTER: u64 = 24 * 60 * 60;
+// The browsers' cap. The session row decides validity, so a cookie may outlive it.
+const COOKIE_LIFETIME: u64 = 400 * 24 * 60 * 60;
 const COOKIE_NAME: &str = "lumo_session";
 const INVALID_CREDENTIALS: Failure =
     Failure(StatusCode::BAD_REQUEST, "Invalid username or password.");
@@ -213,7 +217,7 @@ pub fn cookie_value(token: Option<&str>, local_http: bool) -> String {
     let secure = if local_http { "" } else { "; Secure" };
     match token {
         Some(token) => format!(
-            "{COOKIE_NAME}={token}; Max-Age={LIFETIME}; Path=/; HttpOnly{secure}; SameSite=Strict"
+            "{COOKIE_NAME}={token}; Max-Age={COOKIE_LIFETIME}; Path=/; HttpOnly{secure}; SameSite=Strict"
         ),
         None => format!(
             "{COOKIE_NAME}=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly{secure}; SameSite=Strict"
@@ -444,6 +448,24 @@ impl Auth {
         let setup = needs_setup(&mut tx).await?;
         tx.commit().await?;
         Ok(session(user.as_ref(), setup))
+    }
+
+    /// Extends a live session that is due.
+    pub async fn renew(&self, token: Option<&str>) -> Result<(), Failure> {
+        let Some(token) = token else { return Ok(()) };
+        let now = now_ms() as i64;
+        let expires_at = now + LIFETIME as i64 * 1000;
+        sqlx::query(
+            "UPDATE sessions SET expires_at = ?
+             WHERE token_hash = ? AND expires_at > ? AND expires_at < ?",
+        )
+        .bind(expires_at)
+        .bind(digest(token).as_slice())
+        .bind(now)
+        .bind(expires_at - RENEW_AFTER as i64 * 1000)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn logout(&self, token: Option<&str>) -> Result<Value, Failure> {
@@ -779,6 +801,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(session_count, 1);
+        auth.pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn sessions_renew_only_when_due_and_never_after_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Auth::open(dir.path()).await.unwrap();
+        let mut tx = auth.pool.begin().await.unwrap();
+        let mut tokens = Vec::new();
+        for (name, role) in [("sample-owner", "admin"), ("sample-member", "user")] {
+            let user = insert_user(&mut tx, name, role, b"salt", b"hash")
+                .await
+                .unwrap()
+                .unwrap();
+            tokens.push(authenticated(issue_session(&mut tx, &user).await));
+            tokens.push(authenticated(issue_session(&mut tx, &user).await));
+        }
+        tx.commit().await.unwrap();
+
+        async fn expiry(auth: &Auth, token: &str) -> i64 {
+            sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = ?")
+                .bind(digest(token).as_slice())
+                .fetch_one(&auth.pool)
+                .await
+                .unwrap()
+        }
+        async fn set_expiry(auth: &Auth, token: &str, expires_at: i64) {
+            sqlx::query("UPDATE sessions SET expires_at = ? WHERE token_hash = ?")
+                .bind(expires_at)
+                .bind(digest(token).as_slice())
+                .execute(&auth.pool)
+                .await
+                .unwrap();
+        }
+        let lifetime = LIFETIME as i64 * 1000;
+        let due = now_ms() as i64 + lifetime - RENEW_AFTER as i64 * 1000;
+
+        let fresh = expiry(&auth, &tokens[0]).await;
+        authenticated(auth.renew(Some(&tokens[0])).await);
+        assert_eq!(expiry(&auth, &tokens[0]).await, fresh);
+        set_expiry(&auth, &tokens[0], due + 60_000).await;
+        authenticated(auth.renew(Some(&tokens[0])).await);
+        assert_eq!(expiry(&auth, &tokens[0]).await, due + 60_000);
+
+        for token in &tokens {
+            set_expiry(&auth, token, due - 60_000).await;
+        }
+        authenticated(auth.renew(None).await);
+        authenticated(auth.renew(Some(&token())).await);
+        let before = now_ms() as i64;
+        authenticated(auth.renew(Some(&tokens[0])).await);
+        let renewed = expiry(&auth, &tokens[0]).await;
+        assert!((before + lifetime..=now_ms() as i64 + lifetime).contains(&renewed));
+        for other in &tokens[1..] {
+            assert_eq!(expiry(&auth, other).await, due - 60_000);
+        }
+
+        let expired = now_ms() as i64 - 1;
+        set_expiry(&auth, &tokens[1], expired).await;
+        authenticated(auth.renew(Some(&tokens[1])).await);
+        assert_eq!(expiry(&auth, &tokens[1]).await, expired);
+        assert!(auth.require_user(Some(&tokens[1])).await.is_err());
         auth.pool.close().await;
     }
 

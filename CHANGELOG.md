@@ -19,6 +19,7 @@ The first numbered release. It collects what Lumo contains so far.
 
 - Administrator and standard accounts, with provider data shown to administrators only.
 - Change your password and sign out your other browsers. Administrators can reset or delete standard accounts.
+- A sign-in lasts 30 days and is renewed when you use Lumo.
 - Host commands to grant or revoke administrator access and to reset a forgotten password.
 
 ### Optional parts for administrators
