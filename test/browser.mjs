@@ -432,7 +432,7 @@ try {
     await button('Unfavorite Service 29');
     await p.locator('.dock a:nth-child(3)').waitFor({ state: 'detached' });
   }
-  // Reorder apps: one saved order, shared by Home, groups, category filters and search.
+  // Reorder apps: Home, category filters and search follow it; groups keep their own order.
   const read = () => p.evaluate(async () => (await fetch('/api/dashboard?layout=3')).json());
   const write = (changes) => p.evaluate(async (changes) => {
     const url = '/api/dashboard?layout=3';
@@ -444,11 +444,12 @@ try {
   }, changes);
   assert.equal(await write({
     apps: ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((name, i) => ({
-      id: name.toLowerCase(), name, url: `https://${name.toLowerCase()}.example.test`, icon: 'photos',
+      id: name.toLowerCase(), name, url: `https://${name.toLowerCase()}.example.test`,
+      icon: ['photos', 'film', 'home', 'globe'][i],
       description: '', category: i % 2 ? 'Tools' : 'Media',
     })),
     favorites: ['delta', 'alpha'],
-    // Saved out of app order on purpose: the group follows the apps, not the order they were picked.
+    // Saved out of app order on purpose: reordering apps must not change how the group looks.
     groups: [{ id: 'pair', name: 'Pair', items: ['charlie', 'alpha'] }],
   }), 200);
   const order = p.locator('dialog .favorite-row b');
@@ -466,6 +467,15 @@ try {
   };
   await p.setViewportSize({ width: 1280, height: 800 });
   await p.reload();
+  const members = p.locator('.folderEntries article b');
+  const expectGroup = async (mosaic) => {
+    assert.equal(await p.locator('.groupMosaic').innerHTML(), mosaic, 'group mosaic is unchanged');
+    await button('Open group Pair');
+    await expectNames(members, ['Charlie', 'Alpha']);
+    await button('Close');
+  };
+  const mosaic = await p.locator('.groupMosaic').innerHTML();
+  await expectGroup(mosaic);
   await openOrder();
   await expectNames(order, ['Alpha', 'Bravo', 'Charlie', 'Delta']);
   assert.ok(await move('Move Alpha up').isDisabled());
@@ -505,9 +515,7 @@ try {
   assert.deepEqual(reordered.groups[0].items, ['charlie', 'alpha']);
   const titles = p.locator('.catalog article b');
   await expectNames(titles, ['Delta', 'Bravo']);
-  await button('Open group Pair');
-  await expectNames(p.locator('.folderEntries article b'), ['Alpha', 'Charlie']);
-  await button('Close');
+  await expectGroup(mosaic);
   await button('Media');
   await expectNames(titles, ['Alpha', 'Charlie']);
   await button('All');
@@ -534,9 +542,7 @@ try {
   await button('Close');
   await p.reload();
   await button('Home');
-  await button('Open group Pair');
-  await expectNames(p.locator('.folderEntries article b'), ['Charlie', 'Alpha']);
-  await button('Close');
+  await expectGroup(mosaic);
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await p.reload();

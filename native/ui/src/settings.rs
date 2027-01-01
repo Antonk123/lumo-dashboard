@@ -331,7 +331,7 @@ fn apps(a: &App) -> Markup {
             (row("Favorites", &format!("{} of 8 pinned", favorites.len()), html! {
                 button data-act="settings-favorites" disabled[a.busy || apps.is_empty()] { "Edit favorites" }
             }))
-            (row("App order", "Used on Home, in groups and in search.", html! {
+            (row("App order", "Used on Home, in category filters and in search.", html! {
                 button data-act="settings-app-order" disabled[a.busy || apps.len() < 2] { "Reorder apps" }
             }))
         }

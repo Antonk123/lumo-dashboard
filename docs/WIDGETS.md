@@ -4,7 +4,7 @@ Each account owns its shortcuts, groups and widget instances. Use **New group** 
 
 **Edit favorites** saves each change immediately. Search by app name, category, description or hostname. Pinned apps appear first in their dashboard order. The arrows move an app one position in the full list, even when search hides some pins.
 
-**Settings → Apps & groups → Reorder apps** changes the order of your apps the same way, and that one order applies on Home, inside groups, under category filters and in search, while favorites keep their own order.
+**Settings → Apps & groups → Reorder apps** changes the order of your apps the same way; that order applies to ungrouped apps on Home, to category filters (which list grouped apps too) and to search, while groups and favorites keep their own order.
 
 **Widgets** edits a draft. In **Library**, select a name to preview the tile and details without adding it. Use **Back to library** to keep browsing or **+** to add a card. Without an operator feed, the library lists only the cards Lumo can fill by itself. With a fresh feed, cards it has no readings for move to **Waiting for data**. They can still be added. You can add the same type multiple times. The dashboard shows up to six overview widgets per page. Use the arrows or swipe to change pages. **Cancel** discards your changes.
 

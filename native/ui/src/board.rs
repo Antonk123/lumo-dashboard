@@ -400,20 +400,14 @@ fn empty_catalog(favorites: bool) -> Markup {
     }
 }
 
-/// A group's apps, in the dashboard's app order.
-pub fn members<'a>(apps: &'a [Value], group: &'a Value) -> impl Iterator<Item = &'a Value> {
-    let ids = arr(&group["items"]);
-    apps.iter().filter(move |app| ids.contains(&app["id"]))
-}
-
-fn group_tile(group: &Value, apps: &[Value]) -> Markup {
+fn group_tile(group: &Value, by_id: &HashMap<&str, &Value>) -> Markup {
     let items = arr(&group["items"]);
     let name = s(&group["name"]);
     html! {
         button class="appGroup" aria-label=(format!("Open group {name}"))
             data-act="board-show" data-id="App group" data-extra=(s(&group["id"])) {
             span class="groupMosaic" {
-                @for app in members(apps, group).take(4) {
+                @for app in items.iter().filter_map(|id| by_id.get(s(id))).take(4) {
                     (symbol(library::app_icon(app)))
                 }
             }
@@ -426,7 +420,7 @@ fn group_tile(group: &Value, apps: &[Value]) -> Markup {
     }
 }
 
-fn catalog(a: &App, apps: &[Value], pins: &[&Value]) -> Markup {
+fn catalog(a: &App, apps: &[Value], by_id: &HashMap<&str, &Value>, pins: &[&Value]) -> Markup {
     let favorites = a.page == "favorites";
     let active = active_category(a);
     let categories = categories(apps);
@@ -480,7 +474,7 @@ fn catalog(a: &App, apps: &[Value], pins: &[&Value]) -> Markup {
                 div class=(if a.board.list { "grid list" } else { "grid " }) {
                     @if overview {
                         @for group in groups {
-                            (group_tile(group, apps))
+                            (group_tile(group, by_id))
                         }
                     }
                     @for app in entries {
@@ -543,7 +537,7 @@ pub fn render(a: &App) -> Markup {
                             (favorites_dock(&pins))
                         }
                     }
-                    (catalog(a, apps, &pins))
+                    (catalog(a, apps, &by_id, &pins))
                 }
             } @else if !a.board.load_error.is_empty() {
                 p role="alert" { (a.board.load_error) }

@@ -302,7 +302,7 @@ fn render_folder(a: &App) -> Markup {
                 }
             }
             div.folderEntries {
-                @for app in crate::board::members(arr(&a.data["apps"]), group) {
+                @for app in arr(&group["items"]).iter().filter_map(|id| by_id(&a.data["apps"], s(id))) {
                     (crate::board::app_row(a, app))
                 }
             }
