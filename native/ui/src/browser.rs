@@ -142,7 +142,10 @@ fn bind(model: Model) {
         });
     }
     let cancel = Closure::wrap(Box::new(move |event: Event| {
-        if let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) {
+        // Cancelling a file picker also fires `cancel`, from its input. Keep that dialog open.
+        if let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+            && target.tag_name() == "DIALOG"
+        {
             event.prevent_default();
             close(model, &target)
         }
