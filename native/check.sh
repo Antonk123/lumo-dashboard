@@ -17,7 +17,10 @@ trap cleanup EXIT
 if [[ -z ${NATIVE_IMAGE:-} ]]; then
   docker build --build-arg REVISION="$(git rev-parse --short HEAD)" -t "$image" .
 fi
-docker build --target unit --output type=cacheonly .
+# CI sets NATIVE_UNIT=skip: its `unit` job runs this same stage beside these tests.
+if [[ ${NATIVE_UNIT:-run} != skip ]]; then
+  docker build --target unit --output type=cacheonly .
+fi
 docker build -f test/Dockerfile -t "$runner" .
 container=$(docker create "$image")
 docker cp "$container:/lumo" "$scratch/lumo"
