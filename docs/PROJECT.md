@@ -25,7 +25,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - **Settings → Account** changes your password, signs out your other browsers and, for administrators, lists accounts and resets or deletes standard ones. An administrator who is locked out uses the [host command](../native/README.md#reset-a-forgotten-password). Changing or resetting a password ends the account's other sessions.
 - The database has a [schema version](DELIVERY.md#database-schema-version). Older databases are upgraded at startup, and a database that is too new for the installed image is refused instead of being misread.
 - CI rehearses an upgrade and an image rollback with real writes between the published `latest` and the build under test, see [Delivery](DELIVERY.md).
-- Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
+- Delivery: work goes to `dev` by a direct push from the maintainer or by a pull request (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
 ## Release build and historical measurements
 
