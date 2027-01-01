@@ -12,6 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read
       contents: write
       packages: write
     steps:
@@ -45,8 +46,9 @@ jobs:
             exit 1
           fi
           node ci/release-notes.mjs "$version" > /dev/null
-          if awk -v v="$version" '$1 == "##" && ($2 == v || $2 == "[" v "]") && tolower($0) ~ /unreleased/ { found = 1 } END { exit !found }' CHANGELOG.md; then
-            echo "::error::Date the $version heading in CHANGELOG.md; it still says unreleased"
+          dots=${version//./\\.}
+          if ! grep -qE "^## ($dots|\[$dots\]) - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md needs the heading '## $version - YYYY-MM-DD'; date it before tagging"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -114,13 +116,24 @@ jobs:
           [ "$newest" = "v$VERSION" ] || fail "Tag $newest is newer than v$VERSION; ${VERSION%.*} must not move backwards"
 
           # A version tag left by an earlier, partly failed run may only be repeated, never re-pointed.
-          errors="$RUNNER_TEMP/inspect.err"
-          if existing=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}' 2> "$errors"); then
-            [ "$existing" = "$DIGEST" ] || fail "$IMAGE:$VERSION already points at $existing"
-          elif ! grep -qF "$IMAGE:$VERSION: not found" "$errors"; then
-            cat "$errors"
-            fail "Could not check whether $IMAGE:$VERSION exists"
-          fi
+          # The registry's status code says whether it exists. Credentials reach curl on stdin.
+          repository=${IMAGE#ghcr.io/}
+          token=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" |
+            curl --silent --show-error --fail --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" |
+            jq -er .token) || fail "Could not get a registry token"
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl --silent --show-error --head --config - --output /dev/null --write-out '%{http_code}' \
+              --header 'Accept: application/vnd.oci.image.index.v1+json' \
+              --header 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://ghcr.io/v2/$repository/manifests/$VERSION") || fail "Could not reach the registry"
+          case "$status" in
+            404) ;;
+            200)
+              existing=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
+              [ "$existing" = "$DIGEST" ] || fail "$IMAGE:$VERSION already points at $existing"
+              ;;
+            *) fail "Could not check whether $IMAGE:$VERSION exists (HTTP $status)" ;;
+          esac
 
           notes="$RUNNER_TEMP/release-notes.md"
           node ci/release-notes.mjs "$VERSION" > "$notes"
