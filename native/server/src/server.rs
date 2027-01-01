@@ -210,7 +210,14 @@ async fn execute(
     };
     let token = token.as_deref();
     match route {
-        Route::Session => return Ok(json_ok(app.auth.read_session(token).await?)),
+        Route::Session => {
+            let session = app.auth.read_session(token).await?;
+            if !session["user"].is_null() {
+                // Best effort: a busy database must not fail the read.
+                let _ = app.auth.renew(token).await;
+            }
+            return Ok(json_ok(session));
+        }
         Route::Login | Route::Setup => {
             let (user, token) = if route == Route::Setup {
                 app.auth.setup(&app.dir, &body).await?
@@ -330,6 +337,8 @@ async fn index(app: &App, headers: &HeaderMap) -> Result<Response, Failure> {
             initial.feed = app.updates.feed().await
         }
         app.auth.recheck(token.as_deref(), &user).await?;
+        // Best effort: a busy database must not fail the page.
+        let _ = app.auth.renew(token.as_deref()).await;
     }
     let seed = html_escape(&serde_json::to_string(&initial).map_err(|_| INTERNAL)?);
     let theme = match initial.dashboard["theme"].as_str() {

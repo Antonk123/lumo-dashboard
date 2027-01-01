@@ -32,7 +32,8 @@ async function fixture(t) {
     });
   const admin = { username: 'Admin_1', password: randomBytes(24).toString('hex') };
   const setup = async () => send('setup', { ...admin, code: await code() });
-  return { dir, codePath, code, restart, get, send, admin, setup };
+  const page = cookie => app.request({ url: '/', headers: { cookie } });
+  return { dir, codePath, code, restart, get, page, send, admin, setup };
 }
 
 test('first boot keeps the setup code private and stable across restarts', async (t) => {
@@ -672,7 +673,8 @@ test('only the operator code enrolls one admin and issues a durable, opaque sess
   const cookie = cookieOf(result);
   const flags = result.headers['set-cookie'];
   assert.ok(flags.includes('HttpOnly') && flags.includes('SameSite=Strict') && flags.includes('Secure'));
-  assert.ok(/Max-Age=\d+/.test(flags));
+  assert.ok(flags.includes('Max-Age=34560000;'));
+  assert.equal((await f.get('session', cookie)).headers['set-cookie'], undefined);
   const session = { needsSetup: false, user: { username: f.admin.username, role: 'admin' } };
   assert.deepEqual(result.json(), session);
   await assert.rejects(stat(f.codePath), { code: 'ENOENT' });
@@ -772,14 +774,29 @@ test('login authenticates stored credentials; logout revokes the session server-
   const login = await f.send('login', f.admin);
   const fresh = cookieOf(login);
   assert.ok(fresh !== cookie);
+  assert.ok(login.headers['set-cookie'].includes('Max-Age=34560000;'));
+  assert.equal((await f.get('session', fresh)).headers['set-cookie'], undefined);
   assert.deepEqual(login.json(), { needsSetup: false, user: { username: f.admin.username, role: 'admin' } });
   assert.deepEqual((await f.get('session', fresh)).json(), login.json());
-  const later = Date.now() + 12 * 60 * 60 * 1000;
+  const later = Date.now() + 30 * 24 * 60 * 60 * 1000;
   const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'));
   try {
     const { expires_at } = db.prepare('SELECT expires_at FROM sessions').get();
     assert.ok(expires_at <= later && expires_at > later - 60_000);
+    // The page and the session read both renew a due session without resending the cookie.
+    for (const use of [() => f.page(fresh), () => f.get('session', fresh)]) {
+      db.prepare('UPDATE sessions SET expires_at = ?').run(Date.now() + 60_000);
+      const due = await use();
+      assert.equal(due.statusCode, 200);
+      assert.equal(due.headers['set-cookie'], undefined);
+      assert.ok(db.prepare('SELECT expires_at FROM sessions').get().expires_at >= later);
+      assert.deepEqual((await f.get('session', fresh)).json(), login.json());
+    }
     db.exec('UPDATE sessions SET expires_at = 0');
+    for (const ended of [await f.get('session', fresh), await f.page(fresh)]) {
+      assert.equal(ended.headers['set-cookie'], undefined);
+    }
+    assert.equal(db.prepare('SELECT expires_at FROM sessions').get().expires_at, 0);
   } finally { db.close(); }
   assert.equal((await f.get('session', fresh)).json().user, null);
   denied(await f.get('dashboard', fresh), 401);
