@@ -278,6 +278,22 @@ try {
     await fill('Username','member'); await fill('Password',temporary); await btn('Sign in').click();
     await btn('Settings').click(); await sections.getByRole('button', { name: /^Apps & groups/ }).waitFor();
     assert.equal(await sections.getByRole('button', { name: /^Watchlist/ }).count(),0);
+    // A standard account reorders its own apps.
+    assert.equal(await p.evaluate(async () => {
+      const url = '/api/dashboard?layout=3';
+      const current = await fetch(url);
+      const apps = ['First', 'Second'].map((name) => ({ id: name.toLowerCase(), name, icon: 'photos',
+        url: `https://${name.toLowerCase()}.example.test/`, description: '', category: 'Home' }));
+      return (await fetch(url, { method: 'PUT', body: JSON.stringify({ ...await current.json(), apps }),
+        headers: { 'Content-Type': 'application/json', 'X-Lumo': '1', 'If-Match': current.headers.get('etag') } })).status;
+    }), 200);
+    await p.reload(); await btn('Settings').click();
+    await sections.getByRole('button', { name: /^Apps & groups/ }).click();
+    await btn('Reorder apps').click(); await btn('Move Second up', dlg('App order')).click();
+    await dlg('App order').locator('.favorite-row:first-child').getByText('Second', { exact: true }).waitFor();
+    assert.deepEqual(await p.evaluate(async () =>
+      (await (await fetch('/api/dashboard?layout=3')).json()).apps.map((app) => app.id)), ['second', 'first']);
+    await btn('Close', dlg('App order')).click(); await btn('All settings').click();
     await sections.getByRole('button', { name: /^Account/ }).click();
     assert.equal(await btn('Create user').count(),0);
     assert.equal(await btn('Delete member').count(),0);

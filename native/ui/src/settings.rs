@@ -158,6 +158,9 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                 "settings-favorites" if !a.busy && !arr(&a.data["apps"]).is_empty() => {
                     ("Favorites", "")
                 }
+                "settings-app-order" if !a.busy && arr(&a.data["apps"]).len() > 1 => {
+                    ("App order", "")
+                }
                 "settings-widgets" if !a.busy => ("Widgets", ""),
                 "settings-discover" if !a.busy => ("Discover", ""),
                 "settings-system" if !a.busy || a.panel == "Account" => ("System", ""),
@@ -327,6 +330,9 @@ fn apps(a: &App) -> Markup {
             }
             (row("Favorites", &format!("{} of 8 pinned", favorites.len()), html! {
                 button data-act="settings-favorites" disabled[a.busy || apps.is_empty()] { "Edit favorites" }
+            }))
+            (row("App order", "Used on Home, in category filters and in search. Groups keep their own order.", html! {
+                button data-act="settings-app-order" disabled[a.busy || apps.len() < 2] { "Reorder apps" }
             }))
         }
         (foot("These changes affect your Lumo shortcuts, not the services they open."))
