@@ -173,6 +173,16 @@ pub fn sources_guide() -> Markup {
         }
     }
 }
+/// The body of a dashboard save: the saved document with `changes` applied.
+fn merged(data: &Value, changes: &Value) -> Value {
+    let mut data = data.clone();
+    if let Some(fields) = changes.as_object() {
+        for (key, value) in fields {
+            data[key] = value.clone()
+        }
+    }
+    data
+}
 pub fn arr(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
 }

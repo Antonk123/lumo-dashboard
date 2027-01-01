@@ -2,13 +2,18 @@
 //! The server stays the authority on what can be saved.
 use crate::*;
 use maud::{Markup, html};
+use std::collections::HashSet;
 
 const FORMAT: &str = "lumo-dashboard";
 const VERSION: u64 = 1;
 const FIELDS: [&str; 5] = ["apps", "favorites", "theme", "cards", "groups"];
-/// The server accepts 1 MiB. Exported files are indented, so leave room for that.
-pub const FILE_LIMIT: usize = 2 * 1024 * 1024;
+/// The largest dashboard save the server accepts.
+const SAVE_LIMIT: usize = 1024 * 1024;
+/// Exported files are indented, so a file may be larger than the save it leads to.
+pub const FILE_LIMIT: usize = 2 * SAVE_LIMIT;
 const FILE_ERROR: &str = "Could not read this file. Use a dashboard file under 2 MB.";
+const TOO_LARGE: &str = "This dashboard is too large to import. Lumo can save at most 1 MiB.";
+const DAMAGED: &str = "This dashboard file is incomplete or damaged.";
 
 #[derive(Default)]
 pub struct State {
@@ -45,6 +50,54 @@ pub fn export(data: &Value, at: &str) -> String {
     format!("{file:#}\n")
 }
 
+/// The server rules that are cheap to check here, so that a file it is sure to refuse is not
+/// offered for confirmation. The server still validates everything.
+fn check(source: &Value) -> Result<(), &'static str> {
+    let mut apps = HashSet::new();
+    for app in arr(&source["apps"]) {
+        if !apps.insert(app["id"].as_str().ok_or(DAMAGED)?) {
+            return Err("This file uses the same app ID twice.");
+        }
+        if safe_url(s(&app["url"])).is_none() {
+            return Err("An app in this file needs an HTTP or HTTPS address without credentials.");
+        }
+    }
+    let mut favorites = HashSet::new();
+    for id in arr(&source["favorites"]) {
+        if !apps.contains(s(id)) {
+            return Err("A favorite in this file points to an app that is not in it.");
+        }
+        if !favorites.insert(s(id)) {
+            return Err("This file lists the same favorite twice.");
+        }
+    }
+    let mut cards = HashSet::new();
+    for card in arr(&source["cards"]) {
+        if !studio::known(s(&card["type"])) {
+            return Err("This file has a card of a type that Lumo does not know.");
+        }
+        if !cards.insert(card["id"].as_str().ok_or(DAMAGED)?) {
+            return Err("This file uses the same card ID twice.");
+        }
+    }
+    let mut groups = HashSet::new();
+    let mut grouped = HashSet::new();
+    for group in arr(&source["groups"]) {
+        if !groups.insert(group["id"].as_str().ok_or(DAMAGED)?) {
+            return Err("This file uses the same group ID twice.");
+        }
+        for item in group["items"].as_array().ok_or(DAMAGED)? {
+            if !apps.contains(s(item)) {
+                return Err("A group in this file points to an app that is not in it.");
+            }
+            if !grouped.insert(s(item)) {
+                return Err("An app in this file is grouped more than once.");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn read(text: &str, admin: bool) -> Result<Preview, &'static str> {
     if text.len() > FILE_LIMIT {
         return Err(FILE_ERROR);
@@ -68,8 +121,9 @@ fn read(text: &str, admin: bool) -> Result<Preview, &'static str> {
         && list("groups", Value::is_object)
         && source["theme"].is_string())
     {
-        return Err("This dashboard file is incomplete or damaged.");
+        return Err(DAMAGED);
     }
+    check(source)?;
 
     let mut dashboard = pick(source);
     let mut left_out = Vec::new();
@@ -115,6 +169,11 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
         ("change", "transfer-file") if a.transfer.loading => {
             a.transfer.loading = false;
             match read(&e.value, a.admin()) {
+                Ok(preview)
+                    if merged(&a.data, &preview.dashboard).to_string().len() > SAVE_LIMIT =>
+                {
+                    a.transfer.message = TOO_LARGE.into();
+                }
                 Ok(preview) => {
                     a.transfer.preview = Some(Preview {
                         file: e.extra.clone(),
@@ -137,26 +196,43 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
 pub fn render(a: &App) -> Markup {
     let state = &a.transfer;
     html! {
-        p { "Choose a file made with Export dashboard. Nothing changes until you confirm." }
+        p {
+            "Choose a file made with Export dashboard. A dashboard can be at most 1 MiB. "
+            "Nothing changes until you confirm."
+        }
         label.file {
             (icon("FileUp"))
             "Choose dashboard file"
+            // Not disabled while reading: that would drop keyboard focus out of the dialog.
             input aria-label="Dashboard file" type="file" accept=".json,application/json"
-                disabled[a.busy || state.loading] data-act="transfer-file";
+                disabled[a.busy] data-act="transfer-file";
         }
-        @if state.loading {
-            p role="status" { "Reading file…" }
+        div.dialog-error {
+            @if !state.message.is_empty() {
+                p role="alert" { (state.message) }
+            }
         }
-        @if !state.message.is_empty() {
-            p role="alert" { (state.message) }
+        // Always present, so that its new content is announced.
+        div.transfer-preview role="status" {
+            @if state.loading {
+                p { "Reading file…" }
+            }
+            @if let Some(preview) = &state.preview {
+                (summary(a, preview))
+            }
         }
-        @if let Some(preview) = &state.preview {
-            (review(a, preview))
+        @if state.preview.is_some() {
+            div.between {
+                button type="button" data-act="close" disabled[a.busy] { "Cancel" }
+                // aria-disabled keeps focus here while saving and after a refusal.
+                button.danger type="button" data-act="transfer-confirm"
+                    aria-disabled=(a.busy.to_string()) { "Replace dashboard" }
+            }
         }
     }
 }
 
-fn review(a: &App, preview: &Preview) -> Markup {
+fn summary(a: &App, preview: &Preview) -> Markup {
     let total = |data: &Value, field: &str, one: &str, many: &str| {
         settings::count(arr(&data[field]).len(), one, many)
     };
@@ -192,10 +268,6 @@ fn review(a: &App, preview: &Preview) -> Markup {
                 "Volumes that only administrators can see are removed from "
                 (settings::count(preview.trimmed, "storage card", "storage cards")) "."
             }
-        }
-        div.between {
-            button type="button" data-act="close" disabled[a.busy] { "Cancel" }
-            button.danger type="button" data-act="transfer-confirm" disabled[a.busy] { "Replace dashboard" }
         }
     }
 }

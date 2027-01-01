@@ -158,6 +158,11 @@ pub(crate) fn member_version(mut card: Value) -> Option<Value> {
     Some(card)
 }
 
+/// Whether this is a card type that Lumo has.
+pub(crate) fn known(kind: &str) -> bool {
+    widget(kind).is_some()
+}
+
 /// The user's own name for a card, else the name of its type.
 pub(crate) fn card_name(card: &Value) -> &str {
     let kind = s(&card["type"]);

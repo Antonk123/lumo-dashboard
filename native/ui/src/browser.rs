@@ -16,6 +16,7 @@ thread_local! {
     static METRICS:Cell<u64>=const{Cell::new(0)};
     static STREAM:RefCell<Option<web_sys::EventSource>>=const{RefCell::new(None)};
     static SWIPE:Cell<Option<(i32,i32)>>=const{Cell::new(None)};
+    static PICK:Cell<u64>=const{Cell::new(0)};
 }
 fn window() -> web_sys::Window {
     web_sys::window().unwrap()
@@ -96,6 +97,8 @@ fn bind(model: Model) {
                         },
                     );
                     let epoch = GENERATION.get();
+                    let pick = PICK.get() + 1;
+                    PICK.set(pick);
                     spawn_local(async move {
                         let text = if file.size() <= limit {
                             JsFuture::from(file.text())
@@ -105,7 +108,8 @@ fn bind(model: Model) {
                         } else {
                             None
                         };
-                        if epoch != GENERATION.get() {
+                        // A slower read must not replace what a later pick shows.
+                        if epoch != GENERATION.get() || pick != PICK.get() {
                             return;
                         }
                         if let Some(text) = text {
@@ -475,15 +479,10 @@ fn perform(model: Model, effect: Command) {
             let mut tag = String::new();
             let (path, method, body) = match &operation {
                 Command::Save(changes, _) => {
-                    let mut data = model.with_untracked(|a| {
+                    let data = model.with_untracked(|a| {
                         tag = a.etag.clone();
-                        a.data.clone()
+                        merged(&a.data, changes)
                     });
-                    if let Some(fields) = changes.as_object() {
-                        for (k, v) in fields {
-                            data[k] = v.clone()
-                        }
-                    }
                     ("dashboard?layout=3", "PUT", data)
                 }
                 Command::Login(fields) => (

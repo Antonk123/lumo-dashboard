@@ -194,17 +194,20 @@ try {
       await page.getByRole('navigation', { name: 'Settings sections' })
         .getByRole('button', { name: /^Dashboard/ }).click();
     };
+    const focusInDialog = async () => assert.ok(
+      await p.evaluate(() => !!document.activeElement.closest('dialog')), 'focus stays in the dialog');
+    const markup = '<b id="injected">Charlie</b>';
     const jsonFile = (contents, name = 'lumo-dashboard.json') => ({
       name, mimeType: 'application/json',
       buffer: Buffer.from(typeof contents === 'string' ? contents : JSON.stringify(contents)),
     });
-    const choose = (contents, parent = dialog) =>
-      parent.getByLabel('Dashboard file', { exact: true }).setInputFiles(jsonFile(contents));
+    const choose = (contents, parent = dialog, name) =>
+      parent.getByLabel('Dashboard file', { exact: true }).setInputFiles(jsonFile(contents, name));
     const alert = (message) => dialog.getByRole('alert').getByText(message, { exact: true }).waitFor();
 
     await p.setViewportSize({ width: 1280, height: 900 });
     assert.equal(await write(p, {
-      apps: [{ ...app('Alpha'), discoveryKey: 'a'.repeat(64) }, app('Bravo'), app('Charlie')],
+      apps: [{ ...app('Alpha'), discoveryKey: 'a'.repeat(64) }, app('Bravo'), { ...app('Charlie'), name: markup }],
       favorites: ['bravo'],
       groups: [{ id: 'pair', name: 'Pair', items: ['charlie'] }],
       cards: [
@@ -243,8 +246,19 @@ try {
 
     assert.equal(await write(p, { apps: [app('Delta')], favorites: [], groups: [], theme: 'dark',
       cards: [{ id: 'clock', type: 'clock', size: 'medium' }] }), 200);
+    // The client's size limit is the server's: a save of exactly 1 MiB is still accepted.
+    const kept = await read(p);
+    const sized = (pad) => ({ ...file, dashboard: { ...file.dashboard, favorites: [], groups: [],
+      apps: [{ ...app('Big'), url: `https://big.example.test/${'x'.repeat(pad)}` }] } });
+    const saveBytes = await p.evaluate(async (dashboard) => new TextEncoder().encode(JSON.stringify(
+      { ...await (await fetch('/api/dashboard?layout=3')).json(), ...dashboard })).length, sized(0).dashboard);
+    const pad = 1024 * 1024 - saveBytes;
+    assert.equal(await write(p, sized(pad).dashboard), 200);
+    assert.equal(await write(p, kept), 200);
+
     await openDashboardSettings(p);
     const before = await read(p);
+    assert.deepEqual(before, kept);
     const puts = [];
     const countPut = (request) => {
       if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dashboard') puts.push(1);
@@ -254,6 +268,8 @@ try {
     await btn('Import dashboard').click();
     await choose(text);
     await btn('Replace dashboard', dialog).waitFor();
+    await focusInDialog();
+    await dialog.getByRole('status').getByText('Importing replaces your current dashboard:').waitFor();
     assert.deepEqual(await counts(), ['3 apps, replacing 1 app', '1 group, replacing 0 groups',
       '1 favorite, replacing 0 favorites', '4 cards, replacing 1 card', 'Theme: light']);
     assert.equal(await dialog.getByText('Left out', { exact: false }).count(), 0);
@@ -270,8 +286,25 @@ try {
     assert.deepEqual(puts, [], 'nothing is saved before the confirmation');
     assert.deepEqual(await read(p), before);
 
+    const [first, second] = file.dashboard.apps;
+    const [group] = file.dashboard.groups;
+    const changed = (changes) => ({ ...file, dashboard: { ...file.dashboard, ...changes } });
+    const badAddress = 'An app in this file needs an HTTP or HTTPS address without credentials.';
+    const unknownCard = 'This file has a card of a type that Lumo does not know.';
+    const tooLarge = 'This dashboard is too large to import. Lumo can save at most 1 MiB.';
     for (const [contents, message] of [
       ['{', 'This file is not valid JSON.'],
+      [changed({ apps: [{ ...first, url: 'javascript:void(0)' }, ...file.dashboard.apps.slice(1)] }), badAddress],
+      [changed({ apps: [...file.dashboard.apps, first] }), 'This file uses the same app ID twice.'],
+      [changed({ cards: [...file.dashboard.cards, file.dashboard.cards[0]] }), 'This file uses the same card ID twice.'],
+      [changed({ groups: [group, { ...group, items: [second.id] }] }), 'This file uses the same group ID twice.'],
+      [changed({ favorites: ['nowhere'] }), 'A favorite in this file points to an app that is not in it.'],
+      [changed({ favorites: [first.id, first.id] }), 'This file lists the same favorite twice.'],
+      [changed({ groups: [{ ...group, items: ['nowhere'] }] }), 'A group in this file points to an app that is not in it.'],
+      [changed({ groups: [group, { ...group, id: 'more' }] }), 'An app in this file is grouped more than once.'],
+      [changed({ cards: [{ id: 'x', type: 'mystery', size: 'medium' }] }), unknownCard],
+      [changed({ cards: [{ id: 'x', size: 'medium' }] }), unknownCard],
+      [sized(pad + 1), tooLarge],
       [{ ...file, format: 'other' }, 'This is not a Lumo dashboard file.'],
       [{ ...file, version: 2 }, 'This version of Lumo cannot read that dashboard file format.'],
       [{ ...file, dashboard: { ...file.dashboard, apps: 'none' } }, 'This dashboard file is incomplete or damaged.'],
@@ -284,14 +317,53 @@ try {
       await choose(contents);
       await alert(message);
       assert.equal(await btn('Replace dashboard', dialog).count(), 0);
+      await focusInDialog();
     }
+    await choose(sized(pad));
+    await btn('Replace dashboard', dialog).waitFor();
+
+    // A slow read of an earlier pick must not replace the preview of a later one.
+    await p.evaluate(() => {
+      const text = Blob.prototype.text;
+      window.reads = [];
+      Blob.prototype.text = function () {
+        return new Promise((resolve) => window.reads.push(async () => {
+          resolve(await text.call(this));
+          await new Promise((done) => setTimeout(done, 50));
+        }));
+      };
+      window.restoreText = () => { Blob.prototype.text = text; };
+    });
+    const release = (index) => p.evaluate((index) => window.reads[index](), index);
+    const shown = (name) => dialog.getByRole('status').getByText(name, { exact: true });
+    await choose(text, dialog, 'first.json');
+    await dialog.getByRole('status').getByText('Reading file…').waitFor();
+    await focusInDialog();
+    await choose(text, dialog, 'second.json');
+    await release(1);
+    await shown('second.json').waitFor();
+    await release(0);
+    assert.equal(await shown('second.json').count(), 1);
+    assert.equal(await shown('first.json').count(), 0);
+    // The same across closing the dialog and opening it again.
+    await choose(text, dialog, 'old.json');
+    await p.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'hidden' });
+    await btn('Import dashboard').click();
+    await choose(text, dialog, 'new.json');
+    await release(2);
+    assert.equal(await shown('old.json').count(), 0);
+    assert.equal(await btn('Replace dashboard', dialog).count(), 0);
+    await release(3);
+    await shown('new.json').waitFor();
+    await p.evaluate(() => window.restoreText());
     assert.deepEqual(puts, []);
 
     // The server decides what is valid; its refusal stays in the dialog.
-    await choose({ ...file, dashboard: { ...file.dashboard,
-      apps: [{ ...file.dashboard.apps[0], url: 'javascript:void(0)' }], favorites: [], groups: [] } });
+    await choose(changed({ theme: 'purple' }));
     await btn('Replace dashboard', dialog).click();
     await alert('Invalid dashboard.');
+    await focusInDialog();
     assert.deepEqual(await read(p), before);
 
     await choose(text);
@@ -300,6 +372,7 @@ try {
     assert.equal(await write(p, { theme: 'system' }), 200);
     await btn('Replace dashboard', dialog).click();
     await alert(`Your dashboard changed. ${heldBack}`);
+    await focusInDialog();
     assert.deepEqual(await read(p), { ...before, theme: 'system' });
     await p.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
@@ -337,10 +410,19 @@ try {
     assert.deepEqual(current.apps, file.dashboard.apps);
     assert.deepEqual(legacy.apps, file.dashboard.apps.map(withoutKey));
     assert.deepEqual(integrations.apps, legacy.apps);
+    // The projections follow the imported cards: each widget type once, extra card types never,
+    // and integration types only outside the v0.1 view.
+    assert.deepEqual(current.widgets, ['clock', 'plex', 'storage']);
+    assert.deepEqual(integrations.widgets, ['clock', 'plex', 'storage']);
+    assert.deepEqual(legacy.widgets, ['clock', 'storage']);
     for (const key of ['favorites', 'theme', 'cards', 'groups']) {
       assert.deepEqual(current[key], file.dashboard[key], key);
     }
     assert.deepEqual(current.hiddenDiscovery, [hidden], 'hidden suggestions stay with the account');
+    await btn('Settings').click(); await section('Apps & groups').click();
+    await p.getByText(markup, { exact: true }).first().waitFor();
+    assert.equal(await p.locator('#injected').count(), 0, 'an imported name is shown as text');
+    await section('Dashboard').click();
 
     // A standard account takes what the server lets it save.
     const password = randomBytes(16).toString('hex');
@@ -361,6 +443,10 @@ try {
     await openDashboardSettings(m);
     await btn('Import dashboard', m).click();
     const memberDialog = m.getByRole('dialog', { name: 'Import dashboard', exact: true });
+    await choose(changed({ cards: [{ id: 'x', type: 'mystery', size: 'medium' }] }), memberDialog);
+    await memberDialog.getByRole('alert').getByText(unknownCard, { exact: true }).waitFor();
+    assert.equal(await memberDialog.getByText('only administrators can use', { exact: false }).count(), 0);
+    assert.equal(await btn('Replace dashboard', memberDialog).count(), 0);
     await choose(text, memberDialog);
     await memberDialog.getByText('Left out, because only administrators can use these cards: Plex, Uptime Kuma.',
       { exact: true }).waitFor();
@@ -382,6 +468,9 @@ try {
     assert.deepEqual(member.apps, file.dashboard.apps);
     assert.deepEqual(memberLegacy.apps, file.dashboard.apps.map(withoutKey));
     assert.deepEqual(memberIntegrations.apps, memberLegacy.apps);
+    for (const view of [member, memberIntegrations, memberLegacy]) {
+      assert.deepEqual(view.widgets, ['clock', 'storage']);
+    }
     assert.equal(member.hiddenDiscovery, undefined);
     await openDashboardSettings(m);
     if (process.env.SHOTS) await m.screenshot({ path: join(process.env.SHOTS, 'settings-dashboard-393.png') });
