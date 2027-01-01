@@ -42,6 +42,8 @@ try {
     await p.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   async function holdWatchlist(respond = (route) => route.continue()) {
+    // Leave the old document first: its ten-second poll could otherwise take the single hold.
+    await p.goto('about:blank');
     const release = Promise.withResolvers();
     await p.route(attentionApi, async (route) => {
       await release.promise;
@@ -53,7 +55,7 @@ try {
     const request = await holdWatchlist();
     try {
       await p.setViewportSize({ width: mobile ? 393 : 1440, height: 900 });
-      await p.reload();
+      await p.goto(home);
       await request.entered;
       await btn('Settings').click(); await section('Watchlist').click();
       await btn('Edit watchlist').click();
@@ -77,15 +79,19 @@ try {
     }
   }
   async function watchlistLoadFailure(retry) {
-    const request = await holdWatchlist((route) => route.fulfill({ status: 503, json: { error: 'Watchlist data could not be read.' } }));
+    const fail = (route) => route.fulfill({ status: 503, json: { error: 'Watchlist data could not be read.' } });
+    // A background poll must not recover the watchlist before the test asks for it.
+    await p.route(attentionApi, fail);
+    const request = await holdWatchlist(fail);
     try {
-      await p.reload(); await request.entered;
+      await p.goto(home); await request.entered;
       await btn('Settings').click(); await section('Watchlist').click();
       await btn('Edit watchlist').click();
       request.release();
       await watchlist.getByRole('alert').getByText('Watchlist data could not be read.').waitFor();
       const retryButton = btn('Retry watchlist', watchlist);
       await retryButton.waitFor();
+      await p.unroute(attentionApi, fail);
       if (retry) {
         await retryButton.click();
       } else {
@@ -100,12 +106,13 @@ try {
       assert.ok(await btn('Edit watchlist', watchlist).evaluate(element => element === document.activeElement));
     } finally {
       request.release();
+      await p.unroute(attentionApi, fail);
     }
   }
   async function watchlistLateFailure() {
     const abandoned = await holdWatchlist((route) => route.fulfill({ status: 503, json: { error: 'Abandoned request failed.' } }));
     try {
-      await p.reload(); await abandoned.entered;
+      await p.goto(home); await abandoned.entered;
       await btn('Settings').click(); await section('Watchlist').click();
       await btn('Edit watchlist', watchlist).click();
       await p.keyboard.press('Control+k');
