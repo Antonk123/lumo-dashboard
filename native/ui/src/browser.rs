@@ -513,6 +513,9 @@ fn perform(model: Model, effect: Command) {
                             a.busy = false;
                             a.data = result;
                             a.etag = new_tag;
+                            if let Some(selector) = a.editors.refocus.take() {
+                                dom::focus(selector)
+                            }
                             board::reconcile(a);
                             if close {
                                 a.show("", "")

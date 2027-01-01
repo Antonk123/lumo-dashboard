@@ -136,7 +136,7 @@ impl App {
             (board::render(self))
             @if !self.panel.is_empty(){
                 dialog aria-labelledby="dialog-title" data-panel=(&self.panel) {
-                    div class=(if matches!(self.panel.as_str(),"Search"|"Favorites"){"sheet list-sheet"}else{"sheet"}){
+                    div class=(if matches!(self.panel.as_str(),"Search"|"Favorites"|"App order"){"sheet list-sheet"}else{"sheet"}){
                         div.between {
                             h2 id="dialog-title"{(&self.panel)}
                             button.bare aria-label="Close" data-act="close" disabled[self.busy]{(icon("X"))}
