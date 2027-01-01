@@ -2,7 +2,7 @@
 
 Notable changes in numbered releases of Lumo are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and versions follow [Semantic Versioning](https://semver.org/).
 
-## 0.5.0 - unreleased
+## 0.5.0 - 2027-01-01
 
 The first numbered release. It collects what Lumo contains so far.
 

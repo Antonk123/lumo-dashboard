@@ -12,7 +12,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - HTTPS checks can report a TLS failure separately from an unreachable service. See [Discovery](DISCOVERY.md) for the optional feed field.
 
 - The optional Python collector supports current Plex sessions and small posters for administrators. [Enable explicitly](DISCOVERY.md#plex-session-details); the web server never connects to Plex.
-- Version `0.5.0-dev.3`. There is no numbered stable release yet; `latest` is the newest accepted build.
+- Version `0.5.0`, the first numbered release. `latest` is the newest accepted build; pin `0.5.0` or a digest for a fixed version.
 - Shipped: accounts and per-user dashboards, groups, searchable and reorderable favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a [Watchlist](WIDGETS.md#needs-attention) that can follow Kuma monitor deletions, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.
 - **Settings → Dashboard** [exports and imports](WIDGETS.md#export-and-import-a-dashboard) one account's dashboard as a JSON file, with a preview before anything is replaced.
 - **Settings → Apps & groups → Reorder apps** sets the app order for ungrouped apps on Home, category filters and search; groups and favorites keep their own order.
@@ -39,7 +39,6 @@ Earlier comparison builds remain in Git history at `7e69594`. See the [archived 
 
 Track new items as GitHub issues and link them here while they are the current focus.
 
-- Cut the first numbered release, `v0.5.0`. The [changelog](../CHANGELOG.md), the Release workflow that publishes version tags and release notes, and the [procedure](DELIVERY.md) exist; the release itself remains.
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
 - Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.
 
