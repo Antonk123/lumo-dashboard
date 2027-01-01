@@ -26,7 +26,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 ## Release build and historical measurements
 
-The [Rust and WebAssembly app](../native/README.md) is Lumo's only application build. The root Dockerfile, Compose and the delivery workflow use it. Use [local Compose](../README.md#run-this-checkout) to run it separately from an installed release. Run `bash native/check.sh` for Rust, HTTP, recovery and browser tests. The published tags change only through delivery.
+The [Rust and WebAssembly app](../native/README.md) is Lumo's only application build. The root Dockerfile, Compose and the delivery workflow use it. Use [local Compose](../README.md#run-this-checkout) to run it separately from an installed release. Run `bash native/check.sh` for Rust, HTTP, recovery and browser tests. The published image tags are changed only by the Delivery workflow (`edge`, `latest`, `sha-<commit>`) and the Release workflow (version tags).
 
 The release build uses Brotli quality 11 for WebAssembly. The browser handles URL parsing and Ask Hermes pattern matching through its built-in APIs. On Linux/arm64 with Edge and 64 apps, the historical browser benchmark measured 293,776 encoded bytes of WASM, JS and CSS for `7911d5d` and 591,516 bytes for `61dc46a`. Both builds had a 110 ms median across five empty-cache loads after warm-up.
 
@@ -36,7 +36,7 @@ Earlier comparison builds remain in Git history at `7e69594`. See the [archived 
 
 Track new items as GitHub issues and link them here while they are the current focus.
 
-- Decide the first numbered release and publish version tags and release notes alongside `latest`.
+- Cut the first numbered release, `v0.5.0`. The [changelog](../CHANGELOG.md), the Release workflow that publishes version tags and release notes, and the [procedure](DELIVERY.md) exist; the release itself remains.
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
 - Rehearse an upgrade and an image rollback with real writes in a disposable environment. CI already restores a backup on an empty volume.
 - Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.
