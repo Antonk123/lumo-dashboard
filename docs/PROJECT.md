@@ -29,7 +29,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 
 ## Release build and historical measurements
 
-The [Rust and WebAssembly app](../native/README.md) is Lumo's only application build. The root Dockerfile, Compose and the delivery workflow use it. The workflow builds each platform on its own hardware, caches compiled crates between runs and publishes only a branch tip. Use [local Compose](../README.md#run-this-checkout) to run it separately from an installed release. Run `bash native/check.sh` for Rust, HTTP, recovery and browser tests. The published image tags are changed only by the Delivery workflow (`edge`, `latest`, `sha-<commit>`) and the Release workflow (version tags).
+The [Rust and WebAssembly app](../native/README.md) is Lumo's only application build. The root Dockerfile, Compose and the delivery workflow use it. The workflow builds each platform on its own hardware, caches compiled crates between runs and does not build a commit that is already superseded. Use [local Compose](../README.md#run-this-checkout) to run it separately from an installed release. Run `bash native/check.sh` for Rust, HTTP, recovery and browser tests. The published image tags are changed only by the Delivery workflow (`edge`, `latest`, `sha-<commit>`) and the Release workflow (version tags).
 
 The release build uses Brotli quality 11 for WebAssembly. The browser handles URL parsing and Ask Hermes pattern matching through its built-in APIs. On Linux/arm64 with Edge and 64 apps, the historical browser benchmark measured 293,776 encoded bytes of WASM, JS and CSS for `7911d5d` and 591,516 bytes for `61dc46a`. Both builds had a 110 ms median across five empty-cache loads after warm-up.
 
