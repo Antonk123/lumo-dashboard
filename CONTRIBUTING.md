@@ -2,6 +2,8 @@
 
 Thanks for trying Lumo. Bug reports, questions and ideas are welcome as issues. Pull requests are welcome too; for anything larger than a small fix, open an issue first so the direction is agreed before you write code.
 
+Lumo is a hobby project maintained in spare time. There is no guaranteed response time for issues or pull requests, and only the latest release receives fixes. The [support policy](README.md#support) has the details.
+
 ## Set up
 
 For the [local image](README.md#run-this-checkout), Docker with Compose is enough. Run `bash native/check.sh` from a Git checkout to build and test the Rust workspace, release API, rollback and browser workflows in Docker.

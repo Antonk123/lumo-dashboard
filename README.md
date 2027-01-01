@@ -120,6 +120,15 @@ docker compose -f compose.local.yaml exec lumo cat /app/data/setup-code
 
 Open [Lumo on this host](http://127.0.0.1:18081/). Stop it with `docker compose -f compose.local.yaml down`. Your local data survives. For a build without Docker, see [Contributing](CONTRIBUTING.md).
 
+## Support
+
+Lumo is a hobby project maintained in spare time.
+
+- Report bugs and suggest improvements as issues on GitHub. Do not include hostnames, addresses, tokens or screenshots of private dashboards.
+- There is no guaranteed response time.
+- Only the latest release receives fixes.
+- Report a security problem privately, as [SECURITY.md](SECURITY.md) describes, and not as a public issue.
+
 ## Contributing, security and license
 
-Open an issue for bugs, questions and ideas. Do not include hostnames, addresses, tokens or screenshots of private dashboards. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on the code and [SECURITY.md](SECURITY.md) to report a vulnerability. Released under the [MIT License](LICENSE).
+Issues are also the place for questions and ideas. See [CONTRIBUTING.md](CONTRIBUTING.md) to work on the code and [SECURITY.md](SECURITY.md) to report a vulnerability. Released under the [MIT License](LICENSE).
