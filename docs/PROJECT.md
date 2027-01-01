@@ -24,6 +24,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - The [local Rust admin command](../native/README.md#manage-administrators) grants or revokes administrator access for existing accounts. A role change signs out that account.
 - **Settings → Account** changes your password, signs out your other browsers and, for administrators, lists accounts and resets or deletes standard ones. An administrator who is locked out uses the [host command](../native/README.md#reset-a-forgotten-password). Changing or resetting a password ends the account's other sessions.
 - The database has a [schema version](DELIVERY.md#database-schema-version). Older databases are upgraded at startup, and a database that is too new for the installed image is refused instead of being misread.
+- CI rehearses an upgrade and an image rollback with real writes between the published `latest` and the build under test, see [Delivery](DELIVERY.md).
 - Delivery: pull requests go to `dev` (image tag `edge`), and accepted work is merged to `main` (image tag `latest`). See [CONTRIBUTING.md](../CONTRIBUTING.md) and [DELIVERY.md](DELIVERY.md).
 
 ## Release build and historical measurements
@@ -40,7 +41,6 @@ Track new items as GitHub issues and link them here while they are the current f
 
 - Cut the first numbered release, `v0.5.0`. The [changelog](../CHANGELOG.md), the Release workflow that publishes version tags and release notes, and the [procedure](DELIVERY.md) exist; the release itself remains.
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
-- Rehearse an upgrade and an image rollback with real writes in a disposable environment. CI already restores a backup on an empty volume.
 - Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.
 
 ## How decisions are recorded
