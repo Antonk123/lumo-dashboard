@@ -36,7 +36,7 @@ Earlier comparison builds remain in Git history at `7e69594`. See the [archived 
 
 Track new items as GitHub issues and link them here while they are the current focus.
 
-- Decide the first numbered release and publish version tags and release notes alongside `latest`.
+- Cut the first numbered release, `v0.5.0`. The [changelog](../CHANGELOG.md), the Release workflow that publishes version tags and release notes, and the [procedure](DELIVERY.md) exist; the release itself remains.
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
 - Rehearse an upgrade and an image rollback with real writes in a disposable environment. CI already restores a backup on an empty volume.
 - Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.

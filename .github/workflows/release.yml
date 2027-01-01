@@ -1,0 +1,114 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+concurrency:
+  group: lumo-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Check that the tag, versions and changelog agree
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$version is not a release version"
+            exit 1
+          fi
+          cargo_version() {
+            awk -v section="$2" '$0 == section { on = 1; next } /^\[/ { on = 0 } on && /^version = / { split($0, part, "\""); print part[2]; exit }' "$1"
+          }
+          workspace=$(cargo_version native/Cargo.toml '[workspace.package]')
+          server=$(cargo_version native/server/Cargo.toml '[package]')
+          if [ "$workspace" != "$version" ] || [ "$server" != "$version" ]; then
+            echo "::error::Rust versions (workspace $workspace, server $server) do not match $version"
+            exit 1
+          fi
+          node ci/release-notes.mjs "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check that the tagged commit is on main
+        id: commit
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse 'HEAD^{commit}')
+          git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'
+          if ! git merge-base --is-ancestor "$commit" origin/main; then
+            echo "::error::Tagged commit $commit is not contained in main"
+            exit 1
+          fi
+          echo "sha=$commit" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve the verified image for the tagged commit
+        id: image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Delivery pushes sha-<commit> before it verifies it, so the tag alone proves nothing.
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/delivery.yml/runs?head_sha=$COMMIT&event=push&status=success" --jq .total_count)
+          if [ "$runs" -lt 1 ]; then
+            echo "::error::No successful Delivery run for $COMMIT. Wait for it to finish, then re-run this job."
+            exit 1
+          fi
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          digest=$(docker buildx imagetools inspect "$image:sha-$COMMIT" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Tag the verified digest with the version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          # Checked before the image tags move, so a released version is never re-pointed.
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$GITHUB_REF_NAME" <<< "$released"; then
+            echo "::error::A release for $GITHUB_REF_NAME already exists"
+            exit 1
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:${VERSION%.*}" "$IMAGE@$DIGEST"
+          for tag in "$VERSION" "${VERSION%.*}"; do
+            docker buildx imagetools inspect "$IMAGE:$tag"
+            [ "$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}')" = "$DIGEST" ]
+          done
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          node ci/release-notes.mjs "$VERSION" > "$notes"
+          printf '\nImage: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$notes"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes"

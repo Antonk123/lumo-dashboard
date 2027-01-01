@@ -74,6 +74,8 @@ To pin a version, set `LUMO_IMAGE` to the verified digest from a successful Deli
 export LUMO_IMAGE=ghcr.io/antonk123/lumo-dashboard@sha256:REPLACE_WITH_APPROVED_DIGEST
 ```
 
+Once a numbered release exists, you can instead pin its tag, such as `ghcr.io/antonk123/lumo-dashboard:0.5.0` for release 0.5.0. Each release note also gives the image digest.
+
 Before rolling back to an earlier image, read the upgrade and rollback contract in [Delivery](docs/DELIVERY.md).
 
 ## Back up and restore
