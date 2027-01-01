@@ -14,6 +14,7 @@ A self-hosted start page for a home network: your own app shortcuts, groups and 
 - The optional Python collector supports current Plex sessions and small posters for administrators. [Enable explicitly](DISCOVERY.md#plex-session-details); the web server never connects to Plex.
 - Version `0.5.0-dev.3`. There is no numbered stable release yet; `latest` is the newest accepted build.
 - Shipped: accounts and per-user dashboards, groups, searchable and reorderable favorites, search, themes, Widget Studio, Discover with Homepage import, Settings, Needs attention with a [Watchlist](WIDGETS.md#needs-attention) that can follow Kuma monitor deletions, the optional Ask Hermes handoff, and [backup and restore](BACKUP.md) from the command line.
+- **Settings → Dashboard** [exports and imports](WIDGETS.md#export-and-import-a-dashboard) one account's dashboard as a JSON file, with a preview before anything is replaced.
 - **Settings → Apps & groups → Reorder apps** sets the app order for ungrouped apps on Home, category filters and search; groups and favorites keep their own order.
 - Shortcuts recognize Filebrowser, What's Up Docker (WUD), Prowlarr, OpenSpeedTest (Speedtest), Scrypted, Seerr, Tautulli, Deckarr, Fastic and Homeboard. Existing placeholders display the matching logo without a database migration. See [shortcut logos](../native/README.md#shortcut-logos).
 - The dashboard requests its first metrics and discovery snapshot even when opened in a background tab. Periodic refresh resumes when visible.

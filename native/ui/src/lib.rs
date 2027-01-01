@@ -12,6 +12,7 @@ mod glyphs;
 mod library;
 mod settings;
 mod studio;
+mod transfer;
 
 use lumo_core::url_hostname;
 
@@ -45,6 +46,7 @@ pub struct App {
     pub editors: editors::State,
     pub settings: settings::State,
     pub studio: studio::State,
+    pub transfer: transfer::State,
     pub etag: String,
 }
 #[derive(Default, Debug)]
@@ -63,6 +65,8 @@ pub enum Effect {
     None,
     Save(Value, bool),
     Feed,
+    /// Download the dashboard as a file.
+    Export,
     Focus(String),
     Logout,
     Create(Value),
@@ -104,6 +108,7 @@ impl App {
         self.discover = Default::default();
         self.editors = Default::default();
         self.studio = Default::default();
+        self.transfer = Default::default();
         match title {
             "Widgets" => studio::init(self),
             "Discover" => discover::init(self),
@@ -121,6 +126,7 @@ impl App {
             "discover" => discover::handle(self, e),
             "edit" => editors::handle(self, e),
             "studio" => studio::handle(self, e),
+            "transfer" => transfer::handle(self, e),
             "close" if !self.busy => {
                 self.show("", "");
                 Effect::None
@@ -149,6 +155,7 @@ impl App {
                             "Widgets" => (studio::render(self)),
                             "Discover" => (discover::render(self)),
                             "Link existing app" => (discover::link_panel(self)),
+                            "Import dashboard" => (transfer::render(self)),
                             "Account"|"New user"|"Change password"|"Reset password"|"Delete user"|"System" => (settings::panel(self)),
                             _ => (editors::render(self)),
                         }
@@ -165,6 +172,16 @@ pub fn sources_guide() -> Markup {
             "Read the setup guide"
         }
     }
+}
+/// The body of a dashboard save: the saved document with `changes` applied.
+fn merged(data: &Value, changes: &Value) -> Value {
+    let mut data = data.clone();
+    if let Some(fields) = changes.as_object() {
+        for (key, value) in fields {
+            data[key] = value.clone()
+        }
+    }
+    data
 }
 pub fn arr(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)

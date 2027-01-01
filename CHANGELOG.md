@@ -10,6 +10,7 @@ The first numbered release. It collects what Lumo contains so far.
 
 - Accounts with their own dashboard: reorderable app shortcuts, groups, searchable and reorderable favorites, search and themes.
 - Widget Studio with a library that previews each card before you add it. The layout adapts from desktop to phone.
+- Export your own dashboard to a file and import it again, with a preview before it replaces anything.
 - Local logos for common self-hosted apps.
 - Discover with Homepage `services.yaml` import, editing before adding, and hiding of suggestions.
 - Installable on a phone home screen, with a reconnect page when offline.

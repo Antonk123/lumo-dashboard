@@ -12,6 +12,10 @@ Cards adjust automatically to the space available. Narrow screens show up to thr
 
 Uptime Kuma drops trailing zeroes and shows `<100 %` when a reading below 100 would otherwise round up to full availability.
 
+## Export and import a dashboard
+
+**Settings → Dashboard → Export dashboard** downloads your own apps, groups, favorites, cards and theme as a JSON file: `{"format":"lumo-dashboard","version":1,"exportedAt":…,"dashboard":{…}}`. It is per account and holds no account, feed or Watchlist data, but it does hold your app addresses and card settings, so keep it private. **Import dashboard** shows what the file holds and replaces your dashboard only after you confirm; suggestions you hid in Discover stay hidden. A standard account leaves out administrator cards and volumes. An imported dashboard can be at most 1 MiB as saved (the indented file may be up to 2 MiB), and the server validates it like any other save.
+
 ## Reading widget details
 
 Network charts use actual samples in chronological order, not a speed test. A missing series has no trend line. Storage shows the margin above or below the free-space warning; online-node averages do not treat an unavailable node as zero. Docker and Backups use the two reported counters for their ratios. An empty sample is not a successful backup or a health check.

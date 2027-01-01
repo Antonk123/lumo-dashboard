@@ -144,6 +144,34 @@ fn base(kind: &str) -> bool {
     matches!(kind, "apps" | "favorites" | "system" | "storage" | "clock")
 }
 
+/// The card as a standard account may save it: a base type, showing only the app's own volume.
+pub(crate) fn member_version(mut card: Value) -> Option<Value> {
+    if !base(s(&card["type"])) {
+        return None;
+    }
+    if let Some(drives) = card.get_mut("drives").and_then(Value::as_array_mut) {
+        drives.retain(|drive| drive["id"] == "local");
+        if drives.is_empty() {
+            clear(&mut card, "drives");
+        }
+    }
+    Some(card)
+}
+
+/// Whether this is a card type that Lumo has.
+pub(crate) fn known(kind: &str) -> bool {
+    widget(kind).is_some()
+}
+
+/// The user's own name for a card, else the name of its type.
+pub(crate) fn card_name(card: &Value) -> &str {
+    let kind = s(&card["type"]);
+    card["name"]
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| widget(kind).map_or(kind, |widget| widget.label))
+}
+
 fn pinned(card: &Value) -> bool {
     matches!(s(&card["type"]), "cluster" | "storage")
 }
@@ -206,17 +234,13 @@ impl State {
         let admin = a.admin();
         let draft: Vec<_> = arr(&a.data["cards"])
             .iter()
-            .filter(|card| admin || base(s(&card["type"])))
             .cloned()
-            .map(|mut card| {
-                if !admin && let Some(drives) = card.get_mut("drives").and_then(Value::as_array_mut)
-                {
-                    drives.retain(|drive| drive["id"] == "local");
-                    if drives.is_empty() {
-                        clear(&mut card, "drives");
-                    }
+            .filter_map(|card| {
+                if admin {
+                    Some(card)
+                } else {
+                    member_version(card)
                 }
-                card
             })
             .collect();
         let editing = draft.iter().find(|card| card["id"] == a.selected).cloned();
