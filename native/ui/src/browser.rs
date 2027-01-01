@@ -16,6 +16,7 @@ thread_local! {
     static METRICS:Cell<u64>=const{Cell::new(0)};
     static STREAM:RefCell<Option<web_sys::EventSource>>=const{RefCell::new(None)};
     static SWIPE:Cell<Option<(i32,i32)>>=const{Cell::new(None)};
+    static PICK:Cell<u64>=const{Cell::new(0)};
 }
 fn window() -> web_sys::Window {
     web_sys::window().unwrap()
@@ -82,17 +83,24 @@ fn bind(model: Model) {
                     };
                     input.set_value("");
                     action.extra = file.name();
+                    let limit = if action.name == "transfer-file" {
+                        transfer::FILE_LIMIT as f64
+                    } else {
+                        524288.0
+                    };
                     dispatch(
                         model,
                         Action {
-                            name: "discover-file-start".into(),
+                            name: format!("{}-start", action.name),
                             kind: "change".into(),
                             ..Default::default()
                         },
                     );
                     let epoch = GENERATION.get();
+                    let pick = PICK.get() + 1;
+                    PICK.set(pick);
                     spawn_local(async move {
-                        let text = if file.size() <= 524288.0 {
+                        let text = if file.size() <= limit {
                             JsFuture::from(file.text())
                                 .await
                                 .ok()
@@ -100,13 +108,14 @@ fn bind(model: Model) {
                         } else {
                             None
                         };
-                        if epoch != GENERATION.get() {
+                        // A slower read must not replace what a later pick shows.
+                        if epoch != GENERATION.get() || pick != PICK.get() {
                             return;
                         }
                         if let Some(text) = text {
                             action.value = text
                         } else {
-                            action.name = "discover-file-error".into()
+                            action.name.push_str("-error")
                         }
                         dispatch(model, action)
                     });
@@ -142,7 +151,10 @@ fn bind(model: Model) {
         });
     }
     let cancel = Closure::wrap(Box::new(move |event: Event| {
-        if let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok()) {
+        // Cancelling a file picker also fires `cancel`, from its input. Keep that dialog open.
+        if let Some(target) = event.target().and_then(|t| t.dyn_into::<Element>().ok())
+            && target.tag_name() == "DIALOG"
+        {
             event.prevent_default();
             close(model, &target)
         }
@@ -384,6 +396,56 @@ fn perform(model: Model, effect: Command) {
         Command::None => (),
         Command::Focus(selector) => dom::focus(selector),
         Command::Feed => sample(model, true),
+        Command::Export => {
+            model.update(|a| a.error.clear());
+            let epoch = GENERATION.get();
+            spawn_local(async move {
+                // Read again, so the file is not older than what another tab has saved.
+                let (status, data, _) =
+                    request("dashboard?layout=3", "GET", &Value::Null, "").await;
+                if epoch != GENERATION.get() {
+                    return;
+                }
+                if status == 401 {
+                    signed_out(model);
+                    return;
+                }
+                let failed = if status != 200 {
+                    Some(error(status, &data))
+                } else {
+                    let at = String::from(js_sys::Date::new_0().to_iso_string());
+                    let name = format!("lumo-dashboard-{}.json", &at[..10]);
+                    download(&name, &transfer::export(&data, &at))
+                        .err()
+                        .map(|_| "Could not create the file.".into())
+                };
+                if let Some(message) = failed {
+                    model.update(|a| a.error = message);
+                }
+            });
+        }
+        Command::Account(focus) => {
+            if !focus.is_empty() {
+                dom::focus(focus);
+            }
+            let epoch = GENERATION.get();
+            spawn_local(async move {
+                let (status, body, _) = request("account", "GET", &Value::Null, "").await;
+                if epoch != GENERATION.get() {
+                    return;
+                }
+                if status == 401 {
+                    signed_out(model);
+                    return;
+                }
+                // A change in progress replies with newer details.
+                model.update(|a| {
+                    if !a.busy {
+                        a.account = if status == 200 { body } else { Value::Null };
+                    }
+                });
+            });
+        }
         Command::Open(url) => {
             if let Some(link) = safe_url(&url) {
                 let _ = window().open_with_url_and_target_and_features(
@@ -417,15 +479,10 @@ fn perform(model: Model, effect: Command) {
             let mut tag = String::new();
             let (path, method, body) = match &operation {
                 Command::Save(changes, _) => {
-                    let mut data = model.with_untracked(|a| {
+                    let data = model.with_untracked(|a| {
                         tag = a.etag.clone();
-                        a.data.clone()
+                        merged(&a.data, changes)
                     });
-                    if let Some(fields) = changes.as_object() {
-                        for (k, v) in fields {
-                            data[k] = v.clone()
-                        }
-                    }
                     ("dashboard?layout=3", "PUT", data)
                 }
                 Command::Login(fields) => (
@@ -439,6 +496,7 @@ fn perform(model: Model, effect: Command) {
                 ),
                 Command::Logout => ("logout", "POST", json!({})),
                 Command::Create(fields) => ("users", "POST", fields.clone()),
+                Command::AccountChange(path, fields, _) => (*path, "POST", fields.clone()),
                 _ => unreachable!(),
             };
             model.update(|a| {
@@ -490,6 +548,9 @@ fn perform(model: Model, effect: Command) {
                             a.busy = false;
                             a.data = result;
                             a.etag = new_tag;
+                            if let Some(selector) = a.editors.refocus.take() {
+                                dom::focus(selector)
+                            }
                             board::reconcile(a);
                             if close {
                                 a.show("", "")
@@ -497,16 +558,38 @@ fn perform(model: Model, effect: Command) {
                         });
                         perform(model, model.try_update(attention::sync).unwrap());
                     }
-                    Command::Create(_) => model.update(|a| {
+                    Command::Create(_) => {
+                        model.update(|a| {
+                            a.busy = false;
+                            settings::done(a, "Account created. They can now sign in.");
+                        });
+                        perform(model, Command::Account(String::new()));
+                    }
+                    Command::AccountChange(_, _, notice) => model.update(|a| {
                         a.busy = false;
-                        a.show(if a.page == "settings" { "" } else { "Account" }, "");
-                        a.notice = "Account created. They can now sign in.".into()
+                        a.account = result;
+                        settings::done(a, notice);
                     }),
                     _ => {}
                 }
             });
         }
     }
+}
+fn download(name: &str, text: &str) -> Result<(), JsValue> {
+    let parts = js_sys::Array::of1(&text.into());
+    let blob = web_sys::Blob::new_with_str_sequence(&parts)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link = doc().create_element("a")?;
+    link.set_attribute("href", &url)?;
+    link.set_attribute("download", name)?;
+    link.unchecked_into::<HtmlElement>().click();
+    // The browser reads the file after the click returns.
+    Timeout::new(60_000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    })
+    .forget();
+    Ok(())
 }
 #[wasm_bindgen(start)]
 pub fn start() -> Result<(), JsValue> {

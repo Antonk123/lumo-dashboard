@@ -12,6 +12,7 @@ mod glyphs;
 mod library;
 mod settings;
 mod studio;
+mod transfer;
 
 use lumo_core::url_hostname;
 
@@ -24,6 +25,8 @@ pub use serde_json::{Value, json};
 pub struct App {
     pub needs_setup: bool,
     pub user: Value,
+    /// Loaded when Settings → Account opens.
+    pub account: Value,
     pub data: Value,
     pub feed: Value,
     pub metrics: Value,
@@ -43,6 +46,7 @@ pub struct App {
     pub editors: editors::State,
     pub settings: settings::State,
     pub studio: studio::State,
+    pub transfer: transfer::State,
     pub etag: String,
 }
 #[derive(Default, Debug)]
@@ -61,9 +65,15 @@ pub enum Effect {
     None,
     Save(Value, bool),
     Feed,
+    /// Download the dashboard as a file.
+    Export,
     Focus(String),
     Logout,
     Create(Value),
+    /// Load the account details, then focus this selector.
+    Account(String),
+    /// Send a change to an account endpoint and show the notice when it succeeds.
+    AccountChange(&'static str, Value, &'static str),
     Open(String),
     Login(Value),
     Attention(u64, String, String, Value, String),
@@ -84,6 +94,11 @@ impl App {
     pub fn admin(&self) -> bool {
         self.user["role"] == "admin"
     }
+    /// No operator feed exists, or none has arrived yet. A failed or invalid feed is a
+    /// problem to report instead, so it does not count.
+    pub fn no_sources(&self) -> bool {
+        !self.feed_failed && (self.feed.is_null() || self.feed["state"] == "missing")
+    }
     pub fn show(&mut self, title: &str, id: &str) {
         self.error.clear();
         self.notice.clear();
@@ -93,8 +108,10 @@ impl App {
         self.discover = Default::default();
         self.editors = Default::default();
         self.studio = Default::default();
+        self.transfer = Default::default();
         match title {
             "Widgets" => studio::init(self),
+            "Discover" => discover::init(self),
             "New app" | "Edit app" | "New group" | "Edit group" | "Favorites" | "Search"
             | "App group" => editors::init(self),
             _ => {}
@@ -109,6 +126,7 @@ impl App {
             "discover" => discover::handle(self, e),
             "edit" => editors::handle(self, e),
             "studio" => studio::handle(self, e),
+            "transfer" => transfer::handle(self, e),
             "close" if !self.busy => {
                 self.show("", "");
                 Effect::None
@@ -124,17 +142,21 @@ impl App {
             (board::render(self))
             @if !self.panel.is_empty(){
                 dialog aria-labelledby="dialog-title" data-panel=(&self.panel) {
-                    div class=(if matches!(self.panel.as_str(),"Search"|"Favorites"){"sheet list-sheet"}else{"sheet"}){
+                    div class=(if matches!(self.panel.as_str(),"Search"|"Favorites"|"App order"){"sheet list-sheet"}else{"sheet"}){
                         div.between {
                             h2 id="dialog-title"{(&self.panel)}
                             button.bare aria-label="Close" data-act="close" disabled[self.busy]{(icon("X"))}
                         }
-                        @if !self.error.is_empty(){p role="alert"{(&self.error)}}
+                        // Always present, so that an error does not make the reconciler replace the form.
+                        div.dialog-error {
+                            @if !self.error.is_empty(){p role="alert"{(&self.error)}}
+                        }
                         @match self.panel.as_str(){
                             "Widgets" => (studio::render(self)),
                             "Discover" => (discover::render(self)),
                             "Link existing app" => (discover::link_panel(self)),
-                            "Account"|"New user"|"System" => (settings::panel(self)),
+                            "Import dashboard" => (transfer::render(self)),
+                            "Account"|"New user"|"Change password"|"Reset password"|"Delete user"|"System" => (settings::panel(self)),
                             _ => (editors::render(self)),
                         }
                     }
@@ -142,6 +164,24 @@ impl App {
             }
         }
     }
+}
+/// Points an administrator to the setup guide for optional operator data.
+pub fn sources_guide() -> Markup {
+    html! {
+        a class="guide-link" href="https://github.com/Antonk123/lumo-dashboard/blob/main/docs/DISCOVERY.md" target="_blank" rel="noopener noreferrer" {
+            "Read the setup guide"
+        }
+    }
+}
+/// The body of a dashboard save: the saved document with `changes` applied.
+fn merged(data: &Value, changes: &Value) -> Value {
+    let mut data = data.clone();
+    if let Some(fields) = changes.as_object() {
+        for (key, value) in fields {
+            data[key] = value.clone()
+        }
+    }
+    data
 }
 pub fn arr(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)

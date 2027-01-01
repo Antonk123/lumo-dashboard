@@ -148,8 +148,12 @@ fn sync_dir(path: &Path) -> io::Result<()> {
 }
 
 fn check_database(path: &Path) -> Result<()> {
-    let check = || -> rusqlite::Result<bool> {
+    let check = || -> rusqlite::Result<std::result::Result<(), &'static str>> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let version = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if !crate::schema::supported(version) {
+            return Ok(Err(crate::schema::TOO_NEW));
+        }
         let integrity: String = db.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
         let sound = integrity == "ok" && !db.prepare("PRAGMA foreign_key_check")?.exists([])?;
         db.prepare("SELECT user_id, data FROM dashboards LIMIT 1")?
@@ -157,12 +161,9 @@ fn check_database(path: &Path) -> Result<()> {
         let admin = db
             .prepare("SELECT salt, password_hash FROM users WHERE role = 'admin'")?
             .exists([])?;
-        Ok(sound && admin)
+        Ok((sound && admin).then_some(()).ok_or(INVALID_DB))
     };
-    match check() {
-        Ok(true) => Ok(()),
-        _ => Err(INVALID_DB.into()),
-    }
+    Ok(check().unwrap_or(Err(INVALID_DB))?)
 }
 
 fn snapshot(source: &Path, copy: &Path) -> Result<()> {

@@ -1,6 +1,6 @@
 {
   "name": "lumo-dashboard",
-  "version": "0.5.0-dev.3",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -11,7 +11,8 @@
     "build": "sh native/build.sh",
     "test": "cargo test --locked --workspace --manifest-path native/Cargo.toml",
     "check": "bash native/check.sh",
-    "test:ui": "node test/browser.mjs && node test/attention-ui.mjs && node test/settings-ui.mjs && node test/settings-ui.mjs --draft && node test/discover-regression.mjs && node test/widget-regression.mjs"
+    "shots": "node test/demo-shots.mjs",
+    "test:ui": "node test/clean-install.mjs && node test/browser.mjs && node test/attention-ui.mjs && node test/settings-ui.mjs && node test/settings-ui.mjs --draft && node test/discover-regression.mjs && node test/widget-regression.mjs"
   },
   "devDependencies": {
     "playwright": "1.66.1"

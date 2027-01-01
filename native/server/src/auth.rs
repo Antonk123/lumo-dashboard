@@ -1,5 +1,5 @@
 use crate::{
-    now_ms,
+    now_ms, schema,
     server::{Failure, INTERNAL},
 };
 use axum::http::{HeaderMap, StatusCode, header::COOKIE};
@@ -24,12 +24,26 @@ use std::{
 use subtle::ConstantTimeEq;
 use tokio::sync::Semaphore;
 
-pub const LIFETIME: u64 = 12 * 60 * 60;
+pub const LIFETIME: u64 = 30 * 24 * 60 * 60;
+// A session in use is renewed once it was issued or renewed longer ago than this.
+const RENEW_AFTER: u64 = 24 * 60 * 60;
+// The browsers' cap. The session row decides validity, so a cookie may outlive it.
+const COOKIE_LIFETIME: u64 = 400 * 24 * 60 * 60;
 const COOKIE_NAME: &str = "lumo_session";
 const INVALID_CREDENTIALS: Failure =
     Failure(StatusCode::BAD_REQUEST, "Invalid username or password.");
 const SIGN_IN_REQUIRED: Failure = Failure(StatusCode::UNAUTHORIZED, "Sign in required.");
 const SETUP_COMPLETE: Failure = Failure(StatusCode::CONFLICT, "Setup already complete.");
+const WEAK_PASSWORD: Failure = Failure(
+    StatusCode::BAD_REQUEST,
+    "Use a new password of 12 to 128 characters.",
+);
+// Not 401: the client treats that as an ended session.
+const WRONG_PASSWORD: Failure =
+    Failure(StatusCode::FORBIDDEN, "The current password is incorrect.");
+const MEMBER_NOT_FOUND: Failure = Failure(StatusCode::NOT_FOUND, "Standard account not found.");
+const ADMIN_USAGE: &str =
+    "Usage: lumo admin grant USER | lumo admin revoke USER | lumo admin reset-password USER";
 pub const ADMIN_REQUIRED: Failure = Failure(StatusCode::FORBIDDEN, "Admin required.");
 
 pub struct Auth {
@@ -105,6 +119,17 @@ async fn password_hash(password: &str, salt: &[u8]) -> Result<[u8; 64], Failure>
     .map_err(|_| INTERNAL)?
 }
 
+fn valid_password(password: &str) -> bool {
+    (12..=128).contains(&password.chars().count())
+}
+
+fn new_password(body: &Value) -> Result<&str, Failure> {
+    body["password"]
+        .as_str()
+        .filter(|password| valid_password(password))
+        .ok_or(WEAK_PASSWORD)
+}
+
 fn credentials(body: &Value) -> Result<(&str, &str), Failure> {
     body["username"]
         .as_str()
@@ -114,7 +139,7 @@ fn credentials(body: &Value) -> Result<(&str, &str), Failure> {
                 && username
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-                && (12..=128).contains(&password.chars().count())
+                && valid_password(password)
         })
         .ok_or(INVALID_CREDENTIALS)
 }
@@ -192,7 +217,7 @@ pub fn cookie_value(token: Option<&str>, local_http: bool) -> String {
     let secure = if local_http { "" } else { "; Secure" };
     match token {
         Some(token) => format!(
-            "{COOKIE_NAME}={token}; Max-Age={LIFETIME}; Path=/; HttpOnly{secure}; SameSite=Strict"
+            "{COOKIE_NAME}={token}; Max-Age={COOKIE_LIFETIME}; Path=/; HttpOnly{secure}; SameSite=Strict"
         ),
         None => format!(
             "{COOKIE_NAME}=; Max-Age=0; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly{secure}; SameSite=Strict"
@@ -220,6 +245,47 @@ async fn issue_session(db: &mut SqliteConnection, user: &User) -> Result<String,
     Ok(token)
 }
 
+/// Replaces the password and ends every session of the account.
+async fn store_password(
+    db: &mut SqliteConnection,
+    id: i64,
+    salt: &[u8],
+    hash: &[u8],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE users SET salt = ?, password_hash = ? WHERE id = ?")
+        .bind(salt)
+        .bind(hash)
+        .bind(id)
+        .execute(&mut *db)
+        .await?;
+    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// What the account page shows. Only administrators get the list of accounts.
+async fn account(db: &mut SqliteConnection, user: &User, token: &str) -> Result<Value, Failure> {
+    let others: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM sessions WHERE user_id = ? AND expires_at > ? AND token_hash <> ?",
+    )
+    .bind(user.id)
+    .bind(now_ms() as i64)
+    .bind(digest(token).as_slice())
+    .fetch_one(&mut *db)
+    .await?;
+    let mut reply = json!({ "otherSessions": others });
+    if user.admin() {
+        let users = sqlx::query("SELECT id, username, role FROM users ORDER BY username")
+            .try_map(|row| self::user(&row))
+            .fetch_all(db)
+            .await?;
+        reply["users"] = json!(users);
+    }
+    Ok(reply)
+}
+
 fn database_options(dir: &Path) -> SqliteConnectOptions {
     SqliteConnectOptions::new()
         .filename(dir.join("lumo.sqlite"))
@@ -230,12 +296,20 @@ fn database_options(dir: &Path) -> SqliteConnectOptions {
 
 pub async fn admin_cli(dir: &Path, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let [command, username] = args else {
-        return Err("Usage: lumo admin grant USER | lumo admin revoke USER".into());
+        return Err(ADMIN_USAGE.into());
     };
+    if command == "reset-password" {
+        let password = reset_password(dir, username).await?;
+        println!("Temporary password: {password}");
+        println!(
+            "All sessions for the account are signed out. Change the password after signing in."
+        );
+        return Ok(());
+    }
     let role = match command.as_str() {
         "grant" => "admin",
         "revoke" => "user",
-        _ => return Err("Usage: lumo admin grant USER | lumo admin revoke USER".into()),
+        _ => return Err(ADMIN_USAGE.into()),
     };
     if change_role(dir, username, role).await? {
         println!("Role updated. The account must sign in again.");
@@ -253,6 +327,7 @@ async fn change_role(
     // Use the active database only. Do not initialize a new installation or apply a restore.
     let mut db = SqliteConnection::connect_with(&database_options(dir)).await?;
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    schema::require_supported(&mut tx).await?;
     let (id, current): (i64, String) =
         sqlx::query_as("SELECT id, role FROM users WHERE username = ?")
             .bind(username)
@@ -284,6 +359,26 @@ async fn change_role(
     Ok(true)
 }
 
+async fn reset_password(dir: &Path, username: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let password = URL_SAFE_NO_PAD.encode(random::<15>());
+    let salt = random::<16>();
+    let hash = password_hash(&password, &salt)
+        .await
+        .map_err(|Failure(_, detail)| detail)?;
+    // As for a role change, use the active database only.
+    let mut db = SqliteConnection::connect_with(&database_options(dir)).await?;
+    let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+    schema::require_supported(&mut tx).await?;
+    let id: i64 = sqlx::query_scalar("SELECT id FROM users WHERE username = ?")
+        .bind(username)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or("Unknown account")?;
+    store_password(&mut tx, id, &salt, &hash).await?;
+    tx.commit().await?;
+    Ok(password)
+}
+
 impl Auth {
     pub async fn open(dir: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         let path = dir.join("lumo.sqlite");
@@ -296,23 +391,7 @@ impl Auth {
 
         let pool = SqlitePool::connect_with(database_options(dir)).await?;
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::raw_sql(
-            "CREATE TABLE IF NOT EXISTS users (
-                id INTEGER PRIMARY KEY,
-                username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
-                salt BLOB NOT NULL,
-                password_hash BLOB NOT NULL
-            ) STRICT;
-            CREATE TABLE IF NOT EXISTS sessions (
-                token_hash BLOB PRIMARY KEY,
-                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                expires_at INTEGER NOT NULL
-            ) STRICT;
-            DROP INDEX IF EXISTS single_admin;",
-        )
-        .execute(&mut *tx)
-        .await?;
+        schema::migrate(&mut tx).await?;
         let path = dir.join("setup-code");
         if needs_setup(&mut tx).await? {
             setup_code(&path)?;
@@ -369,6 +448,24 @@ impl Auth {
         let setup = needs_setup(&mut tx).await?;
         tx.commit().await?;
         Ok(session(user.as_ref(), setup))
+    }
+
+    /// Extends a live session that is due.
+    pub async fn renew(&self, token: Option<&str>) -> Result<(), Failure> {
+        let Some(token) = token else { return Ok(()) };
+        let now = now_ms() as i64;
+        let expires_at = now + LIFETIME as i64 * 1000;
+        sqlx::query(
+            "UPDATE sessions SET expires_at = ?
+             WHERE token_hash = ? AND expires_at > ? AND expires_at < ?",
+        )
+        .bind(expires_at)
+        .bind(digest(token).as_slice())
+        .bind(now)
+        .bind(expires_at - RENEW_AFTER as i64 * 1000)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn logout(&self, token: Option<&str>) -> Result<Value, Failure> {
@@ -474,6 +571,103 @@ impl Auth {
             .ok_or(Failure(StatusCode::CONFLICT, "Username already in use."))?;
         tx.commit().await?;
         Ok(user)
+    }
+
+    pub async fn account(&self, token: Option<&str>) -> Result<Value, Failure> {
+        let mut tx = self.pool.begin().await?;
+        let user = Self::require_current(&mut tx, token).await?;
+        let reply = account(&mut tx, &user, token.unwrap_or_default()).await?;
+        tx.commit().await?;
+        Ok(reply)
+    }
+
+    pub async fn revoke_others(&self, token: Option<&str>) -> Result<Value, Failure> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let user = Self::require_current(&mut tx, token).await?;
+        let token = token.unwrap_or_default();
+        sqlx::query("DELETE FROM sessions WHERE user_id = ? AND token_hash <> ?")
+            .bind(user.id)
+            .bind(digest(token).as_slice())
+            .execute(&mut *tx)
+            .await?;
+        let reply = account(&mut tx, &user, token).await?;
+        tx.commit().await?;
+        Ok(reply)
+    }
+
+    /// Ends every session, including the one used here, and returns the token of a new one.
+    pub async fn change_password(
+        &self,
+        token: Option<&str>,
+        body: &Value,
+    ) -> Result<(Value, String), Failure> {
+        let user = self.require_user(token).await?;
+        let password = new_password(body)?;
+        let current = body["currentPassword"]
+            .as_str()
+            .filter(|password| valid_password(password))
+            .ok_or(WRONG_PASSWORD)?;
+        let (old_salt, old_hash): (Vec<u8>, Vec<u8>) =
+            sqlx::query_as("SELECT salt, password_hash FROM users WHERE id = ?")
+                .bind(user.id)
+                .fetch_one(&self.pool)
+                .await?;
+        if !bool::from(old_hash.ct_eq(&password_hash(current, &old_salt).await?)) {
+            return Err(WRONG_PASSWORD);
+        }
+        let salt = random::<16>();
+        let hash = password_hash(password, &salt).await?;
+
+        // A reset ends this session, so the check below also covers one that ran during scrypt.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let user = Self::require_current(&mut tx, token).await?;
+        store_password(&mut tx, user.id, &salt, &hash).await?;
+        let token = issue_session(&mut tx, &user).await?;
+        let reply = account(&mut tx, &user, &token).await?;
+        tx.commit().await?;
+        Ok((reply, token))
+    }
+
+    /// Standard accounts only. Administrators recover through the host command, so that one
+    /// administrator cannot take over another from the browser.
+    pub async fn reset_member(&self, token: Option<&str>, body: &Value) -> Result<Value, Failure> {
+        self.require_user(token).await?.require_admin()?;
+        let password = new_password(body)?;
+        let username = body["username"].as_str().ok_or(INVALID_CREDENTIALS)?;
+        let salt = random::<16>();
+        let hash = password_hash(password, &salt).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let admin = Self::require_current(&mut tx, token).await?;
+        admin.require_admin()?;
+        let id: i64 =
+            sqlx::query_scalar("SELECT id FROM users WHERE username = ? AND role = 'user'")
+                .bind(username)
+                .fetch_optional(&mut *tx)
+                .await?
+                .ok_or(MEMBER_NOT_FOUND)?;
+        store_password(&mut tx, id, &salt, &hash).await?;
+        let reply = account(&mut tx, &admin, token.unwrap_or_default()).await?;
+        tx.commit().await?;
+        Ok(reply)
+    }
+
+    /// Standard accounts only. Sessions and dashboards go with the account (ON DELETE CASCADE).
+    pub async fn delete_member(&self, token: Option<&str>, body: &Value) -> Result<Value, Failure> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let admin = Self::require_current(&mut tx, token).await?;
+        admin.require_admin()?;
+        let username = body["username"].as_str().ok_or(MEMBER_NOT_FOUND)?;
+        let deleted = sqlx::query("DELETE FROM users WHERE username = ? AND role = 'user'")
+            .bind(username)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if deleted == 0 {
+            return Err(MEMBER_NOT_FOUND);
+        }
+        let reply = account(&mut tx, &admin, token.unwrap_or_default()).await?;
+        tx.commit().await?;
+        Ok(reply)
     }
 }
 
@@ -611,6 +805,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sessions_renew_only_when_due_and_never_after_expiry() {
+        let dir = tempfile::tempdir().unwrap();
+        let auth = Auth::open(dir.path()).await.unwrap();
+        let mut tx = auth.pool.begin().await.unwrap();
+        let mut tokens = Vec::new();
+        for (name, role) in [("sample-owner", "admin"), ("sample-member", "user")] {
+            let user = insert_user(&mut tx, name, role, b"salt", b"hash")
+                .await
+                .unwrap()
+                .unwrap();
+            tokens.push(authenticated(issue_session(&mut tx, &user).await));
+            tokens.push(authenticated(issue_session(&mut tx, &user).await));
+        }
+        tx.commit().await.unwrap();
+
+        async fn expiry(auth: &Auth, token: &str) -> i64 {
+            sqlx::query_scalar("SELECT expires_at FROM sessions WHERE token_hash = ?")
+                .bind(digest(token).as_slice())
+                .fetch_one(&auth.pool)
+                .await
+                .unwrap()
+        }
+        async fn set_expiry(auth: &Auth, token: &str, expires_at: i64) {
+            sqlx::query("UPDATE sessions SET expires_at = ? WHERE token_hash = ?")
+                .bind(expires_at)
+                .bind(digest(token).as_slice())
+                .execute(&auth.pool)
+                .await
+                .unwrap();
+        }
+        let lifetime = LIFETIME as i64 * 1000;
+        let due = now_ms() as i64 + lifetime - RENEW_AFTER as i64 * 1000;
+
+        let fresh = expiry(&auth, &tokens[0]).await;
+        authenticated(auth.renew(Some(&tokens[0])).await);
+        assert_eq!(expiry(&auth, &tokens[0]).await, fresh);
+        set_expiry(&auth, &tokens[0], due + 60_000).await;
+        authenticated(auth.renew(Some(&tokens[0])).await);
+        assert_eq!(expiry(&auth, &tokens[0]).await, due + 60_000);
+
+        for token in &tokens {
+            set_expiry(&auth, token, due - 60_000).await;
+        }
+        authenticated(auth.renew(None).await);
+        authenticated(auth.renew(Some(&token())).await);
+        let before = now_ms() as i64;
+        authenticated(auth.renew(Some(&tokens[0])).await);
+        let renewed = expiry(&auth, &tokens[0]).await;
+        assert!((before + lifetime..=now_ms() as i64 + lifetime).contains(&renewed));
+        for other in &tokens[1..] {
+            assert_eq!(expiry(&auth, other).await, due - 60_000);
+        }
+
+        let expired = now_ms() as i64 - 1;
+        set_expiry(&auth, &tokens[1], expired).await;
+        authenticated(auth.renew(Some(&tokens[1])).await);
+        assert_eq!(expiry(&auth, &tokens[1]).await, expired);
+        assert!(auth.require_user(Some(&tokens[1])).await.is_err());
+        auth.pool.close().await;
+    }
+
+    #[tokio::test]
     async fn operator_roles_migrate_atomically_and_keep_an_admin() {
         let dir = tempfile::tempdir().unwrap();
         assert!(
@@ -690,5 +946,32 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(admins, 1);
+    }
+
+    #[tokio::test]
+    async fn host_reset_recovers_the_last_admin_and_ends_only_that_accounts_sessions() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(reset_password(dir.path(), "sample-owner").await.is_err());
+        assert!(!dir.path().join("lumo.sqlite").exists());
+
+        let auth = Auth::open(dir.path()).await.unwrap();
+        let mut tx = auth.pool.begin().await.unwrap();
+        let mut tokens = Vec::new();
+        for (name, role) in [("sample-owner", "admin"), ("sample-member", "user")] {
+            let user = insert_user(&mut tx, name, role, b"salt", b"hash")
+                .await
+                .unwrap()
+                .unwrap();
+            tokens.push(authenticated(issue_session(&mut tx, &user).await));
+        }
+        tx.commit().await.unwrap();
+
+        assert!(reset_password(dir.path(), "missing-user").await.is_err());
+        assert!(auth.require_user(Some(&tokens[0])).await.is_ok());
+        let password = reset_password(dir.path(), "SAMPLE-OWNER").await.unwrap();
+        assert!(auth.require_user(Some(&tokens[0])).await.is_err());
+        assert!(auth.require_user(Some(&tokens[1])).await.is_ok());
+        let body = json!({"username": "sample-owner", "password": password});
+        assert!(authenticated(auth.login(&body).await).0.admin());
     }
 }

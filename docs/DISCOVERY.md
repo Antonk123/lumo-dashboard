@@ -1,6 +1,6 @@
 # Discovery and integrations
 
-Use **Discover → Import Homepage** with a local `services.yaml`, or connect an operator feed for the administrator. Both show a review list. Select the apps you want, then choose **Add**. No automatic writes, favorites or removals. URLs are matched after browser normalization and trimming a final slash. Deleting a shortcut makes it eligible again. New shortcuts are saved to the current account only. The optional feed and integration metrics are never sent to non-admin accounts.
+Use **Discover → Import Homepage** with a local `services.yaml`, or connect an operator feed for the administrator. Without a feed, Discover opens on the import. Both show a review list. Select the apps you want, then choose **Add**. No automatic writes, favorites or removals. URLs are matched after browser normalization and trimming a final slash. Deleting a shortcut makes it eligible again. New shortcuts are saved to the current account only. The optional feed and integration metrics are never sent to non-admin accounts.
 
 Homepage parsing runs in the browser (512 KiB, up to 500 links, nested groups, no aliases). Only groups, names and HTTP(S) links are used. URL userinfo, query strings and fragments are excluded. Review hostnames and paths: if secrets are embedded in a name or path, do not import it. Treat supplied URLs as untrusted. Do not put credentials in any link or label. The logo picker uses 36 local [Simple Icons](https://simpleicons.org) marks. Names and trademarks belong to their owners. No logo CDN requests.
 

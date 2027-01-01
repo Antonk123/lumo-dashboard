@@ -19,6 +19,8 @@ pub struct State {
     app_error: String,
     source: Option<String>,
     deleting: bool,
+    /// Control to focus once the next save succeeds.
+    pub refocus: Option<String>,
 }
 
 fn by_id<'a>(items: &'a Value, id: &str) -> Option<&'a Value> {
@@ -84,6 +86,7 @@ pub fn init(a: &mut App) {
 pub fn handle(a: &mut App, e: &Action) -> Effect {
     match a.panel.as_str() {
         "Favorites" => return handle_favorites(a, e),
+        "App order" => return handle_order(a, e),
         "New group" | "Edit group" => return handle_group(a, e),
         "New app" | "Edit app" | "Review app" => return handle_app(a, e),
         "Search" => match (e.kind.as_str(), e.name.as_str()) {
@@ -113,6 +116,7 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
 pub fn render(a: &App) -> Markup {
     match a.panel.as_str() {
         "Favorites" => render_favorites(a),
+        "App order" => render_order(a),
         "App group" => render_folder(a),
         "New group" | "Edit group" => render_group(a),
         "New app" | "Edit app" | "Review app" => render_app(a),
@@ -213,19 +217,76 @@ fn render_favorites(a: &App) -> Markup {
                         (icon(if index.is_some() { "Check" } else { "Plus" }))
                     }
                     @if let Some(index) = index {
-                        @let first = index == 0;
-                        @let last = index + 1 == pins.len();
-                        button.bare aria-label=(format!("Move {name} up")) disabled[first]
-                            aria-disabled=((a.busy || first).to_string()) data-act="edit-favorite-move"
-                            data-id=(id) data-extra="up" { (icon("ArrowUp")) }
-                        button.bare aria-label=(format!("Move {name} down")) disabled[last]
-                            aria-disabled=((a.busy || last).to_string()) data-act="edit-favorite-move"
-                            data-id=(id) data-extra="down" { (icon("ArrowDown")) }
+                        (move_buttons(a, "edit-favorite-move", app, index, pins.len()))
                     }
                 }
             }
             @if items.is_empty() {
                 p { (if apps.is_empty() { "Add an app before choosing favorites." } else { "No matching apps." }) }
+            }
+        }
+    }
+}
+
+fn move_buttons(a: &App, action: &str, app: &Value, index: usize, len: usize) -> Markup {
+    let id = s(&app["id"]);
+    let name = s(&app["name"]);
+    let first = index == 0;
+    let last = index + 1 == len;
+    html! {
+        button.bare aria-label=(format!("Move {name} up")) disabled[first]
+            aria-disabled=((a.busy || first).to_string()) data-act=(action)
+            data-id=(id) data-extra="up" { (icon("ArrowUp")) }
+        button.bare aria-label=(format!("Move {name} down")) disabled[last]
+            aria-disabled=((a.busy || last).to_string()) data-act=(action)
+            data-id=(id) data-extra="down" { (icon("ArrowDown")) }
+    }
+}
+
+fn handle_order(a: &mut App, e: &Action) -> Effect {
+    if e.kind != "click" || e.name != "edit-order-move" || a.busy {
+        return Effect::None;
+    }
+    let mut apps = arr(&a.data["apps"]).to_vec();
+    let Some(index) = apps.iter().position(|app| app["id"] == e.id) else {
+        return Effect::None;
+    };
+    let other = match e.extra.as_str() {
+        "up" if index > 0 => index - 1,
+        "down" if index + 1 < apps.len() => index + 1,
+        _ => return Effect::None,
+    };
+    apps.swap(index, other);
+    // Rows are patched in place, so focus would stay with the displaced app.
+    // An arrow that reaches an end is disabled; use the opposite one there.
+    let direction = if other == 0 {
+        "down"
+    } else if other + 1 == apps.len() {
+        "up"
+    } else {
+        &e.extra
+    };
+    a.editors.refocus = Some(format!(
+        "dialog [data-id=\"{}\"][data-extra={direction}]",
+        e.id
+    ));
+    Effect::Save(json!({ "apps": apps }), false)
+}
+
+fn render_order(a: &App) -> Markup {
+    let apps = arr(&a.data["apps"]);
+    html! {
+        p { "Changes save immediately." }
+        div.sheet-results aria-busy=(a.busy.to_string()) {
+            @for (index, app) in apps.iter().enumerate() {
+                div.favorite-row {
+                    div.result {
+                        span.pin-number { (index + 1) }
+                        (symbol(library::app_icon(app)))
+                        b { (s(&app["name"])) }
+                    }
+                    (move_buttons(a, "edit-order-move", app, index, apps.len()))
+                }
             }
         }
     }

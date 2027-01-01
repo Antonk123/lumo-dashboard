@@ -1,4 +1,4 @@
-use crate::{VERSION, attention, auth, auth::Auth, backup, dashboard};
+use crate::{VERSION, attention, auth, auth::Auth, backup, dashboard, schema};
 use axum::{
     Json, Router,
     body::{Body, Bytes, HttpBody, to_bytes},
@@ -40,6 +40,7 @@ struct App {
     assets: HashMap<String, Asset>,
     setup_limit: Mutex<RateLimit>,
     login_limit: Mutex<RateLimit>,
+    password_limit: Mutex<RateLimit>,
     password_slots: Arc<Semaphore>,
     attention_secret: [u8; 32],
 }
@@ -95,6 +96,7 @@ pub async fn build(
         assets,
         setup_limit: Mutex::default(),
         login_limit: Mutex::default(),
+        password_limit: Mutex::default(),
         password_slots: Arc::new(Semaphore::new(2)),
         attention_secret: auth::random(),
     };
@@ -192,7 +194,10 @@ async fn execute(
     layout: &'static str,
     local: bool,
 ) -> Result<Response, Failure> {
-    let permit = if matches!(route, Route::Setup | Route::Login | Route::Users) {
+    let permit = if matches!(
+        route,
+        Route::Setup | Route::Login | Route::Users | Route::ResetPassword | Route::ChangePassword
+    ) {
         Some(
             app.password_slots
                 .clone()
@@ -205,7 +210,14 @@ async fn execute(
     };
     let token = token.as_deref();
     match route {
-        Route::Session => return Ok(json_ok(app.auth.read_session(token).await?)),
+        Route::Session => {
+            let session = app.auth.read_session(token).await?;
+            if !session["user"].is_null() {
+                // Best effort: a busy database must not fail the read.
+                let _ = app.auth.renew(token).await;
+            }
+            return Ok(json_ok(session));
+        }
         Route::Login | Route::Setup => {
             let (user, token) = if route == Route::Setup {
                 app.auth.setup(&app.dir, &body).await?
@@ -215,6 +227,14 @@ async fn execute(
             return cookie_reply(auth::session(Some(&user), false), Some(&token), local);
         }
         Route::Logout => return cookie_reply(app.auth.logout(token).await?, None, local),
+        Route::Account => return Ok(json_ok(app.auth.account(token).await?)),
+        Route::RevokeSessions => return Ok(json_ok(app.auth.revoke_others(token).await?)),
+        Route::ChangePassword => {
+            let (account, token) = app.auth.change_password(token, &body).await?;
+            return cookie_reply(account, Some(&token), local);
+        }
+        Route::ResetPassword => return Ok(json_ok(app.auth.reset_member(token, &body).await?)),
+        Route::DeleteUser => return Ok(json_ok(app.auth.delete_member(token, &body).await?)),
         Route::Users => {
             let user = app.auth.create_member(token, &body).await?;
             return Ok(json_reply(StatusCode::CREATED, json!({"user":user})));
@@ -317,6 +337,8 @@ async fn index(app: &App, headers: &HeaderMap) -> Result<Response, Failure> {
             initial.feed = app.updates.feed().await
         }
         app.auth.recheck(token.as_deref(), &user).await?;
+        // Best effort: a busy database must not fail the page.
+        let _ = app.auth.renew(token.as_deref()).await;
     }
     let seed = html_escape(&serde_json::to_string(&initial).map_err(|_| INTERNAL)?);
     let theme = match initial.dashboard["theme"].as_str() {
@@ -389,6 +411,10 @@ pub fn doctor(dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
         let result: String = db.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
         if result != "ok" {
             return Err("Database check failed".into());
+        }
+        let version = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if !schema::supported(version) {
+            return Err(schema::TOO_NEW.into());
         }
     }
     Ok(())

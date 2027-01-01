@@ -32,7 +32,8 @@ async function fixture(t) {
     });
   const admin = { username: 'Admin_1', password: randomBytes(24).toString('hex') };
   const setup = async () => send('setup', { ...admin, code: await code() });
-  return { dir, codePath, code, restart, get, send, admin, setup };
+  const page = cookie => app.request({ url: '/', headers: { cookie } });
+  return { dir, codePath, code, restart, get, page, send, admin, setup };
 }
 
 test('first boot keeps the setup code private and stable across restarts', async (t) => {
@@ -197,6 +198,7 @@ test('attention is private and opt-in; its watchlist survives restart independen
   assert.deepEqual(initial.json().checks, []);
   assert.equal(initial.json().available.length, 3);
   assert.equal(initial.json().agentAvailable, false);
+  assert.equal(initial.json().agentConfigured, false);
   const dashboard = (await f.get('dashboard?layout=3', owner)).body;
   const selected = ['backup', 'disk:v1', 'monitor:m1'];
   const save = await watchSave(f, owner, selected);
@@ -658,6 +660,7 @@ test('attention Hermes ignores a linked spool directory and does not create it o
   await symlink(target,join(f.dir,'attention-hermes'));
   const info=(await f.get('attention',cookie)).json();
   assert.equal(info.agentAvailable,false);
+  assert.equal(info.agentConfigured,true);
   denied(await f.send('attention/hermes',{key:'monitor:m1',message:'What can I check?',context:info.checks[0].shareContext,contextTag:info.checks[0].contextTag},{cookie}),503);
   await assert.rejects(stat(join(target,'request.json')), {code:'ENOENT'});
 });
@@ -670,7 +673,8 @@ test('only the operator code enrolls one admin and issues a durable, opaque sess
   const cookie = cookieOf(result);
   const flags = result.headers['set-cookie'];
   assert.ok(flags.includes('HttpOnly') && flags.includes('SameSite=Strict') && flags.includes('Secure'));
-  assert.ok(/Max-Age=\d+/.test(flags));
+  assert.ok(flags.includes('Max-Age=34560000;'));
+  assert.equal((await f.get('session', cookie)).headers['set-cookie'], undefined);
   const session = { needsSetup: false, user: { username: f.admin.username, role: 'admin' } };
   assert.deepEqual(result.json(), session);
   await assert.rejects(stat(f.codePath), { code: 'ENOENT' });
@@ -770,14 +774,29 @@ test('login authenticates stored credentials; logout revokes the session server-
   const login = await f.send('login', f.admin);
   const fresh = cookieOf(login);
   assert.ok(fresh !== cookie);
+  assert.ok(login.headers['set-cookie'].includes('Max-Age=34560000;'));
+  assert.equal((await f.get('session', fresh)).headers['set-cookie'], undefined);
   assert.deepEqual(login.json(), { needsSetup: false, user: { username: f.admin.username, role: 'admin' } });
   assert.deepEqual((await f.get('session', fresh)).json(), login.json());
-  const later = Date.now() + 12 * 60 * 60 * 1000;
+  const later = Date.now() + 30 * 24 * 60 * 60 * 1000;
   const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'));
   try {
     const { expires_at } = db.prepare('SELECT expires_at FROM sessions').get();
     assert.ok(expires_at <= later && expires_at > later - 60_000);
+    // The page and the session read both renew a due session without resending the cookie.
+    for (const use of [() => f.page(fresh), () => f.get('session', fresh)]) {
+      db.prepare('UPDATE sessions SET expires_at = ?').run(Date.now() + 60_000);
+      const due = await use();
+      assert.equal(due.statusCode, 200);
+      assert.equal(due.headers['set-cookie'], undefined);
+      assert.ok(db.prepare('SELECT expires_at FROM sessions').get().expires_at >= later);
+      assert.deepEqual((await f.get('session', fresh)).json(), login.json());
+    }
     db.exec('UPDATE sessions SET expires_at = 0');
+    for (const ended of [await f.get('session', fresh), await f.page(fresh)]) {
+      assert.equal(ended.headers['set-cookie'], undefined);
+    }
+    assert.equal(db.prepare('SELECT expires_at FROM sessions').get().expires_at, 0);
   } finally { db.close(); }
   assert.equal((await f.get('session', fresh)).json().user, null);
   denied(await f.get('dashboard', fresh), 401);
@@ -814,6 +833,89 @@ test('only admins can create accounts, always as regular users', async (t) => {
   assert.equal(login.json().user.role, 'user');
   denied(await f.send('users', { ...member, username: 'more' }, { cookie: cookieOf(login) }), 403);
   assert.equal((await f.get('session', cookie)).json().user.role, 'admin');
+});
+
+test('changing a password needs the current one, rotates the session and ends the others', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const other = cookieOf(await f.send('login', f.admin));
+  const password = randomBytes(16).toString('hex');
+  denied(await f.send('account/password', { currentPassword: f.admin.password, password }), 401);
+  denied(await f.send('account/password', { currentPassword: 'not-the-password', password }, { cookie }), 403);
+  denied(await f.send('account/password', { password }, { cookie }), 403);
+  denied(await f.send('account/password', { currentPassword: f.admin.password, password: 'short' }, { cookie }), 400);
+  assert.equal((await f.get('account', other)).json().otherSessions, 1);
+  const changed = await f.send('account/password', { currentPassword: f.admin.password, password }, { cookie });
+  const fresh = cookieOf(changed);
+  assert.notEqual(fresh, cookie);
+  assert.equal(changed.json().otherSessions, 0);
+  for (const old of [cookie, other]) denied(await f.get('account', old), 401);
+  assert.equal((await f.get('account', fresh)).statusCode, 200);
+  denied(await f.send('login', f.admin), 401);
+  cookieOf(await f.send('login', { ...f.admin, password }));
+  for (let i = 0; i < 3; i++) await f.send('account/password', {}, { cookie: fresh });
+  denied(await f.send('account/password', {}, { cookie: fresh }), 429);
+});
+
+test('signing out other browsers keeps this session and other accounts', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const other = cookieOf(await f.send('login', f.admin));
+  const member = cookieOf(await f.send('login', await addMember(f, cookie)));
+  denied(await f.send('account/sessions/revoke', {}), 401);
+  const result = await f.send('account/sessions/revoke', {}, { cookie });
+  assert.equal(result.statusCode, 200);
+  assert.equal(result.json().otherSessions, 0);
+  denied(await f.get('account', other), 401);
+  assert.equal((await f.get('account', cookie)).statusCode, 200);
+  assert.deepEqual((await f.get('account', member)).json(), { otherSessions: 0 }, 'members never receive the account list');
+});
+
+test('admins reset standard accounts only', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const member = await addMember(f, cookie);
+  const session = cookieOf(await f.send('login', member));
+  assert.deepEqual((await f.get('account', cookie)).json().users, [
+    { username: f.admin.username, role: 'admin' }, { username: member.username, role: 'user' },
+  ]);
+  const reset = { username: member.username, password: randomBytes(16).toString('hex') };
+  denied(await f.send('users/password', reset), 401);
+  denied(await f.send('users/password', reset, { cookie: session }), 403);
+  denied(await f.send('users/password', { ...reset, password: 'short' }, { cookie }), 400);
+  denied(await f.send('users/password', { ...reset, username: 'unknown' }, { cookie }), 404);
+  denied(await f.send('users/password', { ...reset, username: f.admin.username }, { cookie }), 404);
+  assert.equal((await f.send('users/password', reset, { cookie })).statusCode, 200);
+  denied(await f.get('account', session), 401);
+  denied(await f.send('login', member), 401);
+  cookieOf(await f.send('login', reset));
+  assert.equal((await f.get('account', cookie)).statusCode, 200);
+});
+
+test('deleting a standard account removes its data, and a new account starts empty', async (t) => {
+  const f = await fixture(t);
+  const cookie = cookieOf(await f.setup());
+  const member = await addMember(f, cookie);
+  const session = cookieOf(await f.send('login', member));
+  assert.equal((await f.send('dashboard', dashboard, { cookie: session })).statusCode, 200);
+  assert.deepEqual((await f.get('dashboard', session)).json().apps, dashboard.apps);
+  const target = { username: member.username };
+  denied(await f.send('users/delete', target), 401);
+  denied(await f.send('users/delete', target, { cookie: session }), 403);
+  denied(await f.send('users/delete', {}, { cookie }), 404);
+  denied(await f.send('users/delete', { username: f.admin.username }, { cookie }), 404);
+  const result = await f.send('users/delete', target, { cookie });
+  assert.deepEqual(result.json().users, [{ username: f.admin.username, role: 'admin' }]);
+  denied(await f.get('dashboard', session), 401);
+  denied(await f.send('login', member), 401);
+  const db = new DatabaseSync(join(f.dir, 'lumo.sqlite'), { readOnly: true });
+  try {
+    for (const table of ['sessions', 'dashboards', 'integration_layouts', 'dashboard_layouts_v3'])
+      assert.equal(db.prepare(`SELECT count(*) AS n FROM ${table} WHERE user_id NOT IN (SELECT id FROM users)`).get().n, 0, table);
+  } finally { db.close(); }
+  // SQLite can give the new account the same row ID.
+  const next = await addMember(f, cookie);
+  assert.deepEqual((await f.get('dashboard', cookieOf(await f.send('login', next)))).json().apps, []);
 });
 
 const defaults = { apps: [], favorites: [], widgets: ['apps', 'favorites', 'system'], theme: 'dark' };

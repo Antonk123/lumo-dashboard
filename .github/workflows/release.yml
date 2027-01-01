@@ -1,0 +1,150 @@
+name: Release
+on:
+  push:
+    tags: ['v*.*.*']
+permissions:
+  contents: read
+concurrency:
+  group: lumo-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Check that the tag, versions and changelog agree
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in package.json"
+            exit 1
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$version is not a release version"
+            exit 1
+          fi
+          cargo_version() {
+            awk -v section="$2" '$0 == section { on = 1; next } /^\[/ { on = 0 } on && /^version = / { split($0, part, "\""); print part[2]; exit }' "$1"
+          }
+          workspace=$(cargo_version native/Cargo.toml '[workspace.package]')
+          server=$(cargo_version native/server/Cargo.toml '[package]')
+          if [ "$workspace" != "$version" ] || [ "$server" != "$version" ]; then
+            echo "::error::Rust versions (workspace $workspace, server $server) do not match $version"
+            exit 1
+          fi
+          node ci/release-notes.mjs "$version" > /dev/null
+          dots=${version//./\\.}
+          if ! grep -qE "^## ($dots|\[$dots\]) - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md needs the heading '## $version - YYYY-MM-DD'; date it before tagging"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Check that the tagged commit is the tip of main
+        id: commit
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse 'HEAD^{commit}')
+          tip=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [ "$commit" != "$tip" ]; then
+            echo "::error::Tagged commit $commit is not the tip of main ($tip). If main has moved, tag the new tip."
+            exit 1
+          fi
+          echo "sha=$commit" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve the verified image for the tagged commit
+        id: image
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ steps.commit.outputs.sha }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/delivery.yml/runs?head_sha=$COMMIT&branch=main&event=push&status=success" --jq '.workflow_runs[] | .head_branch + " " + .head_sha')
+          grep -qxF "main $COMMIT" <<< "$runs" || fail "No successful Delivery run on main for $COMMIT. Wait for it to finish, then re-run this job."
+          # Delivery pushes sha-<commit> before it verifies it, and a re-run rebuilds it.
+          # It moves latest only after verifying, so the two must be the same digest.
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          digest=$(docker buildx imagetools inspect "$image:sha-$COMMIT" --format '{{.Manifest.Digest}}')
+          latest=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "Unexpected digest for sha-$COMMIT: $digest"
+          [ "$digest" = "$latest" ] || fail "latest does not point at this commit's image yet; wait for Delivery, then re-run this job."
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Tag the verified digest and create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT: ${{ steps.commit.outputs.sha }}
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.image.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          require_unmoved_tag() {
+            local refs target
+            refs=$(git ls-remote origin "refs/tags/$GITHUB_REF_NAME" "refs/tags/$GITHUB_REF_NAME^{}")
+            # An annotated tag lists its commit on the ^{} line, a lightweight tag on the plain one.
+            target=$(awk '$2 ~ /\^\{\}$/ { peeled = $1; next } { plain = $1 } END { print (peeled != "" ? peeled : plain) }' <<< "$refs")
+            [ "$target" = "$COMMIT" ] || fail "Tag $GITHUB_REF_NAME on origin no longer points at $COMMIT"
+          }
+
+          released=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$GITHUB_REF_NAME" <<< "$released"; then
+            fail "A release for $GITHUB_REF_NAME already exists"
+          fi
+
+          # <major>.<minor> must not move back to an older patch release.
+          tags=$(git ls-remote --tags --refs origin "refs/tags/v${VERSION%.*}.*")
+          newest=$({ awk '{ sub("refs/tags/", "", $2) } $2 ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/ { print $2 }' <<< "$tags"; echo "v$VERSION"; } | sort -V | tail -n 1)
+          [ "$newest" = "v$VERSION" ] || fail "Tag $newest is newer than v$VERSION; ${VERSION%.*} must not move backwards"
+
+          # A version tag left by an earlier, partly failed run may only be repeated, never re-pointed.
+          # The registry's status code says whether it exists. Credentials reach curl on stdin.
+          repository=${IMAGE#ghcr.io/}
+          token=$(printf 'user = "%s:%s"\n' "$GITHUB_ACTOR" "$GH_TOKEN" |
+            curl --silent --show-error --fail --config - "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" |
+            jq -er .token) || fail "Could not get a registry token"
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$token" |
+            curl --silent --show-error --head --config - --output /dev/null --write-out '%{http_code}' \
+              --header 'Accept: application/vnd.oci.image.index.v1+json' \
+              --header 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+              "https://ghcr.io/v2/$repository/manifests/$VERSION") || fail "Could not reach the registry"
+          case "$status" in
+            404) ;;
+            200)
+              existing=$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{.Manifest.Digest}}')
+              [ "$existing" = "$DIGEST" ] || fail "$IMAGE:$VERSION already points at $existing"
+              ;;
+            *) fail "Could not check whether $IMAGE:$VERSION exists (HTTP $status)" ;;
+          esac
+
+          notes="$RUNNER_TEMP/release-notes.md"
+          node ci/release-notes.mjs "$VERSION" > "$notes"
+          printf '\nImage: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$notes"
+
+          require_unmoved_tag
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" --tag "$IMAGE:${VERSION%.*}" "$IMAGE@$DIGEST"
+          for tag in "$VERSION" "${VERSION%.*}"; do
+            docker buildx imagetools inspect "$IMAGE:$tag"
+            [ "$(docker buildx imagetools inspect "$IMAGE:$tag" --format '{{.Manifest.Digest}}')" = "$DIGEST" ]
+          done
+
+          require_unmoved_tag
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$notes"

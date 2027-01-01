@@ -432,13 +432,142 @@ try {
     await button('Unfavorite Service 29');
     await p.locator('.dock a:nth-child(3)').waitFor({ state: 'detached' });
   }
+  // Reorder apps: Home, category filters and search follow it; groups keep their own order.
+  const read = () => p.evaluate(async () => (await fetch('/api/dashboard?layout=3')).json());
+  const write = (changes) => p.evaluate(async (changes) => {
+    const url = '/api/dashboard?layout=3';
+    const current = await fetch(url);
+    return (await fetch(url, {
+      method: 'PUT', body: JSON.stringify({ ...await current.json(), ...changes }),
+      headers: { 'Content-Type': 'application/json', 'X-Lumo': '1', 'If-Match': current.headers.get('etag') },
+    })).status;
+  }, changes);
+  assert.equal(await write({
+    apps: ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((name, i) => ({
+      id: name.toLowerCase(), name, url: `https://${name.toLowerCase()}.example.test`,
+      icon: ['photos', 'film', 'home', 'globe'][i],
+      description: '', category: i % 2 ? 'Tools' : 'Media',
+    })),
+    favorites: ['delta', 'alpha'],
+    // Saved out of app order on purpose: reordering apps must not change how the group looks.
+    groups: [{ id: 'pair', name: 'Pair', items: ['charlie', 'alpha'] }],
+  }), 200);
+  // v0.1, v0.2 and the current client each read their own representation.
+  const expectSaved = async (ids) => {
+    for (const query of ['', '?layout=2', '?layout=3']) {
+      assert.deepEqual(await p.evaluate(async (query) =>
+        (await (await fetch('/api/dashboard' + query)).json()).apps.map((app) => app.id), query),
+      ids, `app order in /api/dashboard${query}`);
+    }
+  };
+  const order = p.locator('dialog .favorite-row b');
+  const expectNames = async (locator, names) => {
+    for (const [i, name] of names.entries()) await locator.nth(i).getByText(name, { exact: true }).waitFor();
+    assert.deepEqual(await locator.allTextContents(), names);
+  };
+  const focused = (label) => p.waitForFunction((label) =>
+    document.activeElement.getAttribute('aria-label') === label, label);
+  const move = (name) => p.getByRole('button', { name, exact: true });
+  const openOrder = async () => {
+    await button('Settings');
+    if (p.viewportSize().width <= 760) await p.getByRole('button', { name: /^Apps & groups/ }).click();
+    await button('Reorder apps');
+  };
+  await p.setViewportSize({ width: 1280, height: 800 });
+  await p.reload();
+  const members = p.locator('.folderEntries article b');
+  const expectGroup = async (mosaic) => {
+    assert.equal(await p.locator('.groupMosaic').innerHTML(), mosaic, 'group mosaic is unchanged');
+    await button('Open group Pair');
+    await expectNames(members, ['Charlie', 'Alpha']);
+    await button('Close');
+  };
+  const mosaic = await p.locator('.groupMosaic').innerHTML();
+  await expectGroup(mosaic);
+  await openOrder();
+  await expectNames(order, ['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  assert.ok(await move('Move Alpha up').isDisabled());
+  assert.ok(await move('Move Delta down').isDisabled());
+  // Keyboard: focus follows the moved app, and turns around when it reaches an end.
+  await move('Move Delta up').focus();
+  await p.keyboard.press('Enter');
+  await expectNames(order, ['Alpha', 'Bravo', 'Delta', 'Charlie']);
+  await focused('Move Delta up');
+  // A save in flight marks the arrows busy and ignores a second press.
+  const release = Promise.withResolvers();
+  const puts = [];
+  const countPut = (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname === '/api/dashboard') puts.push(request.method());
+  };
+  p.on('request', countPut);
+  await p.route((url) => url.pathname === '/api/dashboard', async (route) => {
+    await release.promise;
+    await route.continue();
+  }, { times: 1 });
+  await p.keyboard.press('Enter');
+  await p.locator('dialog .sheet-results[aria-busy=true]').waitFor();
+  assert.equal(await move('Move Delta up').getAttribute('aria-disabled'), 'true');
+  await p.keyboard.press('Enter');
+  release.resolve();
+  await expectNames(order, ['Alpha', 'Delta', 'Bravo', 'Charlie']);
+  await focused('Move Delta up');
+  await p.locator('dialog .sheet-results[aria-busy=false]').waitFor();
+  await p.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  p.off('request', countPut);
+  assert.deepEqual(puts, ['PUT'], 'one save per accepted press');
+  await p.keyboard.press('Space');
+  await expectNames(order, ['Delta', 'Alpha', 'Bravo', 'Charlie']);
+  await focused('Move Delta down');
+  await move('Move Alpha down').click();
+  await expectNames(order, ['Delta', 'Bravo', 'Alpha', 'Charlie']);
+  await shot('app-order-1280');
+  await button('Close');
+  await p.reload();
+  const reordered = await read();
+  await expectSaved(['delta', 'bravo', 'alpha', 'charlie']);
+  assert.deepEqual(reordered.favorites, ['delta', 'alpha']);
+  assert.deepEqual(reordered.groups[0].items, ['charlie', 'alpha']);
+  const titles = p.locator('.catalog article b');
+  await expectNames(titles, ['Delta', 'Bravo']);
+  await expectGroup(mosaic);
+  await p.keyboard.press('Control+k');
+  await expectNames(p.locator('dialog a.result b'), ['Delta', 'Bravo', 'Alpha', 'Charlie']);
+  await p.keyboard.press('Escape');
+  // A conflicting save is reported like any other edit, and nothing moves.
+  await p.setViewportSize({ width: 393, height: 852 });
+  await openOrder();
+  assert.ok(await p.locator('dialog .sheet-results').evaluate((el) => el.scrollWidth <= el.clientWidth));
+  assert.ok(await p.locator('dialog .favorite-row .bare').evaluateAll((nodes) =>
+    nodes.every((el) => el.offsetWidth >= 44 && el.offsetHeight >= 44)));
+  await shot('app-order-393');
+  assert.equal(await write({ theme: 'light' }), 200);
+  await move('Move Charlie up').click();
+  await p.locator('dialog').getByRole('alert').getByText('Your dashboard changed. Reload before saving.').waitFor();
+  await expectNames(order, ['Delta', 'Bravo', 'Alpha', 'Charlie']);
+  assert.deepEqual((await read()).apps.map((app) => app.id), ['delta', 'bravo', 'alpha', 'charlie']);
+  await button('Close');
+  await p.reload();
+  await openOrder();
+  await move('Move Charlie up').click();
+  await expectNames(order, ['Delta', 'Bravo', 'Charlie', 'Alpha']);
+  await button('Close');
+  await p.reload();
+  await expectSaved(['delta', 'bravo', 'charlie', 'alpha']);
+  await openOrder();
+  await expectNames(order, ['Delta', 'Bravo', 'Charlie', 'Alpha']);
+  await button('Close');
+  await button('Home');
+  await expectGroup(mosaic);
+  // The Media apps have now swapped places, so the filtered view has to follow the saved order.
+  await button('Media');
+  await expectNames(titles, ['Charlie', 'Alpha']);
   await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
   await context.setOffline(true);
   await p.reload();
   await p.getByText("You're offline", { exact: true }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    'Passed: enrollment, CRUD, favorites, search, widgets, persistence, themes, breakpoints, auth and offline',
+    'Passed: enrollment, CRUD, favorites, app order, search, widgets, persistence, themes, breakpoints, auth and offline',
   );
 } catch (error) {
   const page = browser?.contexts()[0]?.pages()[0];

@@ -28,8 +28,8 @@ Every test creates its own temporary data directory. `CLAUDE.md` describes the a
 
 ## Branches and releases
 
-- Open pull requests against `dev`. The `check` job must pass.
-- A merge to `dev` publishes a development image tagged `edge`.
+- Open pull requests against `dev`. The `check` job must pass. It reports the `image` and `unit` jobs, which run in parallel.
+- A merge to `dev` publishes a development image tagged `edge`. `edge` is the last successfully verified build of a commit that was the tip of `dev` when it was promoted. A merge that is already superseded when its build would start is not built.
 - When a development build is accepted, `dev` is merged to `main` through a pull request. That publishes the image tagged `latest`, which is what installations should run.
 - After a release, `main` is merged back into `dev` so the two branches share history.
 
@@ -45,6 +45,7 @@ This repository is public, including pull request text and workflow logs.
 
 - The interface is in English.
 - Keep the runtime self-contained. Check the Docker allowlist when adding source directories, shared modules or assets.
+- The Dockerfile compiles third-party crates from the manifests and empty crates. A new workspace crate or Cargo target needs a matching line there.
 - Changes to the dashboard storage shape must keep the previous image working on the same data volume. See [docs/DELIVERY.md](docs/DELIVERY.md).
 
 By contributing you agree that your contribution is released under the [MIT License](LICENSE).

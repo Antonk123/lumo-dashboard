@@ -18,8 +18,15 @@ async fn pool() -> SqlitePool {
     pool
 }
 
+async fn open(pool: SqlitePool) -> Result<Dashboards, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    crate::schema::migrate(&mut tx).await.unwrap();
+    tx.commit().await?;
+    Dashboards::new(pool).await
+}
+
 async fn database() -> Dashboards {
-    Dashboards::new(pool().await).await.unwrap()
+    open(pool().await).await.unwrap()
 }
 
 fn decode((bytes, tag): Response) -> (Value, String) {
@@ -264,7 +271,7 @@ async fn reads_all_old_tables_and_reconciles_rollback_edits() {
         previous["widgets"] = json!(["clock"]);
     }
 
-    let db = Dashboards::new(pool.clone()).await.unwrap();
+    let db = open(pool.clone()).await.unwrap();
     let (unchanged, _) = read(&db, 1, true, "3").await.unwrap();
     assert_eq!(unchanged["cards"], matching["cards"]);
     assert_eq!(unchanged["widgets"], json!(["storage", "plex"]));
@@ -300,7 +307,7 @@ async fn reads_base_only_databases_and_saves_all_projections() {
         .await
         .unwrap();
 
-    let db = Dashboards::new(pool.clone()).await.unwrap();
+    let db = open(pool.clone()).await.unwrap();
     let (mut original, tag) = read(&db, 1, true, "3").await.unwrap();
     assert_eq!(
         original["cards"],
@@ -333,7 +340,7 @@ async fn reads_base_only_databases_and_saves_all_projections() {
         layout,
         json!({"cards":saved.0["cards"], "groups":saved.0["groups"]})
     );
-    let restarted = Dashboards::new(pool).await.unwrap();
+    let restarted = open(pool).await.unwrap();
     assert_eq!(read(&restarted, 1, true, "3").await.unwrap(), saved);
 }
 
@@ -365,7 +372,7 @@ async fn external_commits_refresh_cached_layouts(journal_mode: SqliteJournalMode
     .execute(&pool)
     .await
     .unwrap();
-    let db = Dashboards::new(pool.clone()).await.unwrap();
+    let db = open(pool.clone()).await.unwrap();
     let (mut doc, _) = read(&db, 1, true, "3").await.unwrap();
     doc["apps"] = json!([app("media")]);
     doc["groups"] = json!([{"id":"tv","name":"TV","items":["media"]}]);
@@ -412,7 +419,7 @@ async fn external_commits_refresh_cached_layouts(journal_mode: SqliteJournalMode
     external.close().await.unwrap();
     pool.close().await;
 
-    let reopened = Dashboards::new(SqlitePool::connect_with(options).await.unwrap())
+    let reopened = open(SqlitePool::connect_with(options).await.unwrap())
         .await
         .unwrap();
     assert_eq!(read(&reopened, 1, true, "3").await.unwrap().0, latest);

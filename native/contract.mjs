@@ -2,10 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { startServer, rust } from '../test/backend.mjs';
 import { legacyBackupFixture } from '../test/legacy-backup-fixture.mjs';
 
@@ -31,6 +33,16 @@ async function instance(t, dir) {
 }
 function cli(dir, args, input) {
   return execFileSync(rust, args, { env: { ...process.env, DATA_DIR: dir }, input, maxBuffer: 64 * 1024 * 1024 });
+}
+// Read or set the schema version of a stopped installation.
+function schemaVersion(dir, next) {
+  const db = new DatabaseSync(join(dir, 'lumo.sqlite'));
+  try {
+    if (next !== undefined) db.exec('PRAGMA user_version = ' + next);
+    return db.prepare('PRAGMA user_version').get().user_version;
+  } finally {
+    db.close();
+  }
 }
 const owner = { username: 'operator', password: randomBytes(24).toString('hex') };
 const member = { username: 'reader', password: randomBytes(24).toString('hex') };
@@ -77,6 +89,7 @@ test('upgrade an older volume or backup, isolate SSR and preserve live sessions 
   assert.equal((await native.api(base, cookie)).tag, changed.tag);
   const nativeBackup = cli(dir, ['backup', 'create']);
   await native.close();
+  assert.equal(schemaVersion(dir), 1);
   const again = await instance(t, dir);
   assert.deepEqual(await again.api(base, cookie), changed);
   await again.close();
@@ -191,4 +204,40 @@ test('operator roles revoke live sessions and privileged cache access, and survi
     assert.equal((await login(restored, body)).data.user.role, 'admin');
   }
   await restored.close();
+});
+
+test('schema versions allow a compatible rollback and refuse a database from a newer generation', async t => {
+  const dir = await temp(t);
+  const { cookie } = legacyBackupFixture(dir, owner, member, {
+    apps: [], favorites: [], widgets: ['clock'], theme: 'light',
+  });
+  await (await instance(t, dir)).close();
+
+  // A later image added a compatible step. This build must still run and keep the version.
+  schemaVersion(dir, 2);
+  const compatible = await instance(t, dir);
+  assert.equal((await compatible.api(base, cookie)).data.theme, 'light');
+  await compatible.close();
+  assert.equal(schemaVersion(dir), 2);
+
+  schemaVersion(dir, 1000);
+  const file = join(dir, 'lumo.sqlite');
+  const before = await readFile(file);
+  await assert.rejects(startServer(dir, 'native-test'), /needs a newer version of Lumo/);
+  for (const args of [['doctor'], ['backup', 'create'], ['admin', 'grant', member.username]]) {
+    assert.throws(() => cli(dir, args), /needs a newer version of Lumo/);
+  }
+  assert.deepEqual(await readFile(file), before);
+
+  // Restoring such a backup would leave an installation that cannot start.
+  const { backup } = legacyBackupFixture(await temp(t), owner, member, { widgets: ['clock'] });
+  const doc = JSON.parse(gunzipSync(backup));
+  doc.files['lumo.sqlite'] = {
+    data: before.toString('base64'), sha256: createHash('sha256').update(before).digest('hex'),
+  };
+  const target = await temp(t);
+  for (const command of ['verify', 'restore']) {
+    assert.throws(() => cli(target, ['backup', command], gzipSync(JSON.stringify(doc))), /needs a newer version of Lumo/);
+  }
+  assert.deepEqual(await readdir(target), []);
 });

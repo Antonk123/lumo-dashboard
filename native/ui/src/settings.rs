@@ -20,7 +20,7 @@ const SECTIONS: &[Section] = &[
     Section {
         id: "dashboard",
         title: "Dashboard",
-        description: "Widget Studio and appearance",
+        description: "Widgets, appearance, export and import",
         icon: "Grid2X2",
     },
     Section {
@@ -72,7 +72,17 @@ fn select_section(a: &mut App, next: Option<&'static str>) -> Effect {
     } else {
         "#settings-heading"
     };
+    if next == Some("account") {
+        return Effect::Account(heading.into());
+    }
     Effect::Focus(heading.into())
+}
+
+/// Returns from an account dialog to where it was opened.
+#[cfg(target_arch = "wasm32")]
+pub fn done(a: &mut App, notice: &str) {
+    a.show(if a.page == "settings" { "" } else { "Account" }, "");
+    a.notice = notice.into();
 }
 
 pub fn handle(a: &mut App, e: &Action) -> Effect {
@@ -93,9 +103,47 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
             return Effect::Save(json!({ "theme": &e.id }), false);
         }
         ("click", "settings-logout") if !a.busy => return Effect::Logout,
+        ("click", "settings-export") if !a.busy && a.data.is_object() => return Effect::Export,
         ("submit", "settings-login") if !a.busy => return Effect::Login(e.fields.clone()),
         ("submit", "settings-create-user") if !a.busy && a.admin() && a.panel == "New user" => {
             return Effect::Create(e.fields.clone());
+        }
+        ("submit", "settings-change-password") if !a.busy => {
+            if e.fields["password"] != e.fields["repeat"] {
+                a.error = "The new passwords do not match.".into();
+                return Effect::Focus("dialog [name=repeat]".into());
+            }
+            return Effect::AccountChange(
+                "account/password",
+                json!({
+                    "currentPassword": &e.fields["currentPassword"],
+                    "password": &e.fields["password"],
+                }),
+                "Password changed. Other browsers have been signed out.",
+            );
+        }
+        ("submit", "settings-reset-password") if !a.busy && a.admin() => {
+            return Effect::AccountChange(
+                "users/password",
+                json!({ "username": &a.selected, "password": &e.fields["password"] }),
+                "Password reset. Share the new password with them privately.",
+            );
+        }
+        ("click", "settings-delete-user-confirm")
+            if !a.busy && a.admin() && a.panel == "Delete user" =>
+        {
+            return Effect::AccountChange(
+                "users/delete",
+                json!({ "username": &a.selected }),
+                "Account deleted.",
+            );
+        }
+        ("click", "settings-revoke-sessions") if !a.busy => {
+            return Effect::AccountChange(
+                "account/sessions/revoke",
+                json!({}),
+                "Other browsers have been signed out.",
+            );
         }
         ("click", action) => {
             let target = match action {
@@ -111,9 +159,18 @@ pub fn handle(a: &mut App, e: &Action) -> Effect {
                 "settings-favorites" if !a.busy && !arr(&a.data["apps"]).is_empty() => {
                     ("Favorites", "")
                 }
+                "settings-app-order" if !a.busy && arr(&a.data["apps"]).len() > 1 => {
+                    ("App order", "")
+                }
                 "settings-widgets" if !a.busy => ("Widgets", ""),
+                "settings-import" if !a.busy && a.data.is_object() => ("Import dashboard", ""),
                 "settings-discover" if !a.busy => ("Discover", ""),
                 "settings-system" if !a.busy || a.panel == "Account" => ("System", ""),
+                "settings-change-password" if !a.busy => ("Change password", ""),
+                "settings-reset-password" if !a.busy && a.admin() => {
+                    ("Reset password", e.id.as_str())
+                }
+                "settings-delete-user" if !a.busy && a.admin() => ("Delete user", e.id.as_str()),
                 "settings-new-user" if a.admin() && (!a.busy || a.panel == "Account") => {
                     ("New user", "")
                 }
@@ -276,12 +333,15 @@ fn apps(a: &App) -> Markup {
             (row("Favorites", &format!("{} of 8 pinned", favorites.len()), html! {
                 button data-act="settings-favorites" disabled[a.busy || apps.is_empty()] { "Edit favorites" }
             }))
+            (row("App order", "Used on Home, in category filters and in search. Groups keep their own order.", html! {
+                button data-act="settings-app-order" disabled[a.busy || apps.len() < 2] { "Reorder apps" }
+            }))
         }
         (foot("These changes affect your Lumo shortcuts, not the services they open."))
     }
 }
 
-fn count(n: usize, one: &str, many: &str) -> String {
+pub(crate) fn count(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -311,6 +371,12 @@ fn dashboard(a: &App) -> Markup {
                 small { "Applies to this profile." }
                 (appearance(a))
             }
+            (row("Export", "Download your apps, groups, favorites, cards and theme as a file.", html! {
+                button data-act="settings-export" disabled[a.busy || !a.data.is_object()] { "Export dashboard" }
+            }))
+            (row("Import", "Replace your dashboard with an exported file.", html! {
+                button data-act="settings-import" disabled[a.busy || !a.data.is_object()] { "Import dashboard" }
+            }))
         }
     }
 }
@@ -333,7 +399,7 @@ fn watchlist(a: &App) -> Markup {
     html! {
         div class="settings-rows" {
             (crate::attention::settings_error(a))
-            (row("Needs attention", "Choose individual service, storage and backup checks. Send a check to Hermes from its status detail on Home.", html! {}))
+            (crate::attention::settings_summary(a))
         }
     }
 }
@@ -361,6 +427,17 @@ fn sources(a: &App) -> Markup {
 }
 
 fn collector(a: &App) -> Markup {
+    if a.no_sources() {
+        return html! {
+            div class="settings-row" {
+                div {
+                    strong { "Collector" }
+                    small { "Optional. Adds app suggestions and live readings from services you run. " (sources_guide()) }
+                }
+                (state_pill("Not set up"))
+            }
+        };
+    }
     let current = fresh(&a.feed);
     let at = a.feed["at"].as_f64();
     let (collector_state, collector_description) = if a.feed_failed {
@@ -453,15 +530,46 @@ fn account(a: &App) -> Markup {
         div class="settings-rows" {
             (row(s(&a.user["username"]), if admin { "Owner" } else { "Member" }, html! {}))
             (notice(a))
+            (row("Password", "Changing it signs out your other browsers.", html! {
+                button data-act="settings-change-password" disabled[a.busy] { "Change password" }
+            }))
             @if admin {
                 (row("Users", "Create a standard account with its own private dashboard.", html! {
                     button data-act="settings-new-user" disabled[a.busy] { (icon("UserPlus")) "Create user" }
                 }))
+                @for user in arr(&a.account["users"]).iter().filter(|user| user["username"] != a.user["username"]) {
+                    @let name = s(&user["username"]);
+                    @if user["role"] == "admin" {
+                        (row(name, "Administrator. Password reset is a server command.", html! {}))
+                    } @else {
+                        (row(name, "Standard account", html! {
+                            button aria-label=(format!("Reset password for {name}"))
+                                data-act="settings-reset-password" data-id=(name) disabled[a.busy] { "Reset password" }
+                            button aria-label=(format!("Delete {name}"))
+                                data-act="settings-delete-user" data-id=(name) disabled[a.busy] { "Delete" }
+                        }))
+                    }
+                }
             }
+            (row("Other browsers", &other_sessions(&a.account), html! {
+                button aria-label="Sign out other browsers" data-act="settings-revoke-sessions"
+                    disabled[a.busy || a.account["otherSessions"] == 0] { "Sign out" }
+            }))
             (row("Session", "End your current browser session.", html! {
                 button data-act="settings-logout" disabled[a.busy] { (icon("LogOut")) "Sign out" }
             }))
         }
+    }
+}
+
+fn other_sessions(account: &Value) -> String {
+    match account["otherSessions"].as_u64() {
+        Some(0) => "You are not signed in anywhere else.".into(),
+        Some(n) => format!(
+            "You are signed in to {}.",
+            count(n as usize, "other browser", "other browsers")
+        ),
+        None => "End your sessions on other devices.".into(),
     }
 }
 
@@ -489,6 +597,16 @@ fn credentials(create: bool) -> Markup {
     }
 }
 
+fn new_password(label: &str, name: &str) -> Markup {
+    html! {
+        label {
+            (label)
+            input name=(name) type="password" minlength="12" maxlength="128" required
+                autocomplete="new-password" placeholder="At least 12 characters";
+        }
+    }
+}
+
 pub fn panel(a: &App) -> Markup {
     html! {
         @match a.panel.as_str() {
@@ -496,6 +614,7 @@ pub fn panel(a: &App) -> Markup {
                 p { "Signed in as " b { (s(&a.user["username"])) } " · " (s(&a.user["role"])) }
                 (notice(a))
                 (appearance(a))
+                button class="result" data-act="settings-change-password" disabled[a.busy] { (icon("Pencil")) "Change password" }
                 @if a.admin() {
                     button class="result" data-act="settings-new-user" { (icon("UserPlus")) "Create user" }
                 }
@@ -509,8 +628,40 @@ pub fn panel(a: &App) -> Markup {
                     button type="submit" class="primary" disabled[a.busy] { "Create user" }
                 }
             }
+            "Change password" => {
+                form data-act="settings-change-password" {
+                    p { "This signs out your other browsers." }
+                    // Lets password managers update the right entry.
+                    input type="hidden" name="username" autocomplete="username" value=(s(&a.user["username"]));
+                    label {
+                        "Current password"
+                        input name="currentPassword" type="password" minlength="12" maxlength="128" required autocomplete="current-password";
+                    }
+                    (new_password("New password", "password"))
+                    (new_password("Repeat new password", "repeat"))
+                    button type="submit" class="primary" disabled[a.busy] { "Save password" }
+                }
+            }
+            "Reset password" => {
+                form data-act="settings-reset-password" {
+                    p { "Choose a temporary password for " b { (&a.selected) } ". They are signed out everywhere and can change it after signing in." }
+                    label {
+                        "Temporary password"
+                        input name="password" required minlength="12" maxlength="128" autocomplete="off"
+                            autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="At least 12 characters";
+                    }
+                    button type="submit" class="primary" disabled[a.busy] { "Reset password" }
+                }
+            }
+            "Delete user" => {
+                p { "Delete " b { (&a.selected) } " and their dashboard? They are signed out everywhere. Only a backup can bring the account back." }
+                div class="actions" {
+                    button data-act="close" disabled[a.busy] { "Cancel" }
+                    button.danger data-act="settings-delete-user-confirm" disabled[a.busy] { "Delete user" }
+                }
+            }
             "System" => {
-                @if a.admin() {
+                @if a.admin() && !a.no_sources() {
                     p {
                         "Collector: "
                         @if let Some(at) = a.feed["at"].as_f64().filter(|at| *at != 0.0) {
@@ -531,7 +682,10 @@ pub fn panel(a: &App) -> Markup {
                         "Unknown"
                     }
                 }
-                p { "Data volume shows the filesystem backing Lumo. Additional volumes come from your operator." }
+                p {
+                    "Data volume shows the filesystem backing Lumo."
+                    @if !a.no_sources() { " Additional volumes come from your operator." }
+                }
             }
             _ => {}
         }
@@ -571,6 +725,9 @@ pub fn welcome(a: &App) -> Markup {
                     button type="submit" disabled[a.busy] class="primary" {
                         (if setup { "Create account" } else { "Sign in" })
                         (icon("ChevronRight"))
+                    }
+                    @if !setup {
+                        small { "Forgot your password? Ask an administrator to reset it. Administrators can run " code { "lumo admin reset-password" } " on the server." }
                     }
                 }
             }
