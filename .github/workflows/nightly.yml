@@ -108,8 +108,9 @@ jobs:
         run: |
           set -euo pipefail
           title='Nightly tests fail on dev'
-          open=$(gh issue list --state open --search "in:title \"$title\"" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          # Listed, not searched: the search index lags behind a new issue.
+          open=$(gh issue list --state open --limit 200 --json number,title \
+            --jq "[.[] | select(.title == \"$title\")] | sort_by(.number) | .[0].number // empty")
           if [ "$RESULTS" = 'success success' ]; then
             if [ -n "$open" ]; then gh issue close "$open" --comment "Passed on ${COMMIT:-dev}: $RUN"; fi
             echo "Nightly tests passed on ${COMMIT:-dev}" >> "$GITHUB_STEP_SUMMARY"
