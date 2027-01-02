@@ -13,31 +13,66 @@ on:
 permissions:
   contents: read
 # A new push to a pull request cancels its older run. Push and manual runs each
-# get their own group, so they are never cancelled or queued here.
+# get their own group, so they are never cancelled or queued here. The plan job
+# of a newer dev push cancels an older dev run that has not started to publish.
 concurrency:
   group: delivery-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 env:
   DOCKER_BUILD_RECORD_UPLOAD: 'false'
 jobs:
+  # Decides what this run has to do; ci/delivery-plan.sh lists the modes.
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      arches: ${{ steps.plan.outputs.arches }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Runs in every mode, so a documentation-only change cannot drop these commands.
+      - run: node ci/readme-commands.mjs
+      - id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          bash ci/delivery-plan.sh | tee "$RUNNER_TEMP/plan"
+          cat "$RUNNER_TEMP/plan" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/plan" >> "$GITHUB_STEP_SUMMARY"
   # The status check that branch protection requires. It passes only if every
-  # test job did. It runs even after a failure or a cancel, because GitHub counts
-  # a skipped required check as passed.
+  # test job that the plan asked for did. It runs even after a failure or a
+  # cancel, because GitHub counts a skipped required check as passed.
   check:
-    needs: [image, unit]
+    needs: [plan, image, unit]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require every test job
+      - name: Require every test job that the plan asked for
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          PLAN: ${{ needs.plan.result }}
+          TESTS: ${{ needs.image.result }} ${{ needs.unit.result }}
         run: |
-          echo "Test job results: $RESULTS"
-          [ "$RESULTS" = 'success success' ]
+          echo "Plan: $PLAN, mode: $MODE, test jobs: $TESTS"
+          [ "$PLAN" = success ]
+          case "$MODE" in
+            full|fast) [ "$TESTS" = 'success success' ] ;;
+            promote|none) [ "$TESTS" = 'skipped skipped' ] ;;
+            *) exit 1 ;;
+          esac
   # The Rust tests, beside the image job. The layer cache is only read here and
   # the test step itself is never taken from it.
   unit:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -59,43 +94,29 @@ jobs:
           cache-from: type=gha,scope=lumo-amd64
   # Each platform on its own hardware, pushed by digest without a tag. Nothing is
   # named here, so these jobs need no queue. They start beside the tests to save
-  # time; publish waits for both, so a failed test leaves only untagged digests.
+  # time; publish waits for them, so a failed test leaves only untagged digests.
+  # A push to dev builds amd64 only; main and manual runs build both platforms.
   build:
     name: build (${{ matrix.arch }})
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
+    needs: plan
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && needs.plan.outputs.mode != 'none'
     strategy:
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(needs.plan.outputs.arches) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Skip a pushed commit that is no longer the branch tip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Skip a pushed commit that a newer one has superseded
         id: tip
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          current=true
-          # A manual run was asked for, so it always builds.
-          if [ "$GITHUB_EVENT_NAME" = push ]; then
-            tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-            if [ "$tip" != "$GITHUB_SHA" ]; then
-              current=false
-              echo "::notice::Not building ${{ matrix.arch }}: $GITHUB_SHA is no longer the tip of $GITHUB_REF_NAME"
-            fi
-          fi
-          echo "current=$current" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.tip.outputs.current == 'true'
-        with:
-          persist-credentials: false
+        run: bash ci/superseded.sh >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         if: steps.tip.outputs.current == 'true'
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -144,6 +165,8 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   image:
+    needs: plan
+    if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'fast'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -157,7 +180,6 @@ jobs:
       - run: python3 tools/test_collector.py
       - run: python3 -B -m unittest discover -s tools -p test_hermes_handoff.py
       - run: python3 -B tools/test_reconcile.py
-      - run: node ci/readme-commands.mjs
       # `use: false` leaves plain `docker build` in the later steps on the default builder.
       - id: buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -174,17 +196,28 @@ jobs:
           build-args: REVISION=${{ github.sha }}
           cache-from: type=gha,scope=lumo-amd64
           cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,scope=lumo-amd64,mode=max,ignore-error=true' || '' }}
+      # A push to dev stops after the API tests. The browser, install, upgrade and
+      # rollback tests run on pull requests, on manual runs and every night.
+      - name: Test the release API
+        if: needs.plan.outputs.mode == 'fast'
+        run: NATIVE_IMAGE=lumo:test NATIVE_UNIT=skip NATIVE_UI=skip npm run check
       - name: Test the release API, rollback and browser workflows
+        if: needs.plan.outputs.mode == 'full'
         run: NATIVE_IMAGE=lumo:test NATIVE_UNIT=skip npm run check
       - name: Test a clean Compose install, replacement and recovery
+        if: needs.plan.outputs.mode == 'full'
         run: LUMO_IMAGE=lumo:test bash ci/smoke.sh
       - name: Upgrade the published release to this build on the same volume
+        if: needs.plan.outputs.mode == 'full'
         run: LUMO_IMAGE=lumo:test bash ci/upgrade.sh
       - name: Roll back to the published release after real writes, then upgrade again
+        if: needs.plan.outputs.mode == 'full'
         run: LUMO_IMAGE=lumo:test bash ci/rollback.sh
   publish:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')
-    needs: [check, build]
+    # Spelled out, because the test jobs are skipped on purpose when main
+    # publishes a tree that a pull request run already tested.
+    if: "!cancelled() && needs.check.result == 'success' && needs.build.result == 'success' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')"
+    needs: [plan, check, build]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # One publish at a time per branch, in order. A waiting one is not replaced.
@@ -200,12 +233,14 @@ jobs:
           pattern: digest-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/digests
           merge-multiple: true
-      - name: Require both platforms from this run attempt
+      - name: Require every planned platform from this run attempt
         id: digests
+        env:
+          ARCHES: ${{ join(fromJSON(needs.plan.outputs.arches), ' ') }}
         run: |
           set -euo pipefail
           ready=true
-          for arch in amd64 arm64; do
+          for arch in $ARCHES; do
             file="$RUNNER_TEMP/digests/digest-$arch"
             if [ ! -f "$file" ]; then
               echo "::error::No $arch digest from attempt $GITHUB_RUN_ATTEMPT of this run. Re-run all jobs."
@@ -237,30 +272,32 @@ jobs:
       - id: ref
         if: steps.digests.outputs.ready == 'true'
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - name: Assemble the multi-arch commit image
+      - name: Assemble the commit image from the planned platforms
         id: build
         if: steps.digests.outputs.ready == 'true'
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
+          ARCHES: ${{ join(fromJSON(needs.plan.outputs.arches), ' ') }}
         run: |
           set -euo pipefail
-          amd64=$(cat "$RUNNER_TEMP/digests/digest-amd64")
-          arm64=$(cat "$RUNNER_TEMP/digests/digest-arm64")
-          docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" "$IMAGE@$amd64" "$IMAGE@$arm64"
+          sources=()
+          for arch in $ARCHES; do sources+=("$IMAGE@$(cat "$RUNNER_TEMP/digests/digest-$arch")"); done
+          docker buildx imagetools create --tag "$IMAGE:sha-$GITHUB_SHA" "${sources[@]}"
           digest=$(docker buildx imagetools inspect "$IMAGE:sha-$GITHUB_SHA" --format '{{.Manifest.Digest}}')
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      - name: Verify published image by digest on both architectures
+      - name: Verify published image by digest on every planned platform
         if: steps.digests.outputs.ready == 'true'
         env:
           IMAGE: ${{ steps.ref.outputs.image }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          ARCHES: ${{ join(fromJSON(needs.plan.outputs.arches), ' ') }}
         run: |
           set -euo pipefail
           export LUMO_IMAGE="$IMAGE@$DIGEST"
           docker pull --platform linux/amd64 "$LUMO_IMAGE"
           bash ci/smoke.sh
-          bash ci/verify-arm64.sh
+          case " $ARCHES " in *' arm64 '*) bash ci/verify-arm64.sh ;; esac
           echo "Verified $LUMO_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           echo "Verified $LUMO_IMAGE"
       - name: Export a short-lived amd64 offline test copy
@@ -295,11 +332,18 @@ jobs:
             main) channel=latest ;;
             *) exit 1 ;;
           esac
-          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-          if [ "$tip" != "$GITHUB_SHA" ]; then
-            # A newer commit is already on the branch. Its own run moves the
-            # channel tag if it passes, so this build moves none.
-            echo "::notice::Skipped moving $channel: $GITHUB_SHA is no longer the tip of $GITHUB_REF_NAME"
+          if [ "$(bash ci/superseded.sh)" != current=true ]; then
+            # A newer commit that builds is already on the branch. Its own run
+            # moves the channel tag if it passes, so this build moves none.
+            echo "::notice::Skipped moving $channel: a newer commit on $GITHUB_REF_NAME owns it"
+            exit 0
+          fi
+          # Never move a channel back to an older run. Publishes are queued per
+          # branch, so this only refuses what the queue should already prevent.
+          newest=$(docker buildx imagetools inspect "$IMAGE:$channel" --format '{{json .Image}}' 2>/dev/null |
+            jq -r '[.. | objects | .Labels? | objects | ."io.lumo.run" // empty | tonumber] | max // 0' || echo 0)
+          if [ "${newest:-0}" -gt "$GITHUB_RUN_NUMBER" ]; then
+            echo "::notice::Skipped moving $channel: it holds run $newest, newer than this run"
             exit 0
           fi
           docker buildx imagetools create --tag "$IMAGE:$channel" "$IMAGE@$DIGEST"

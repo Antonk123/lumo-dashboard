@@ -35,7 +35,7 @@ node smoke.mjs http://127.0.0.1:8080 local 'My dashboard'
 - There is no lint or format script.
 - First launch creates `data/setup-code`; that single-use code enrolls the administrator. Tests create their own temporary data directories.
 
-CI (`.github/workflows/delivery.yml`) runs the Python tests, builds the root image and uses that image for the Docker suite and `ci/smoke.sh`.
+CI (`.github/workflows/delivery.yml`) runs the Python tests, builds the root image and uses that image for the Docker suite and `ci/smoke.sh`. `NATIVE_UI=skip` limits `native/check.sh` to the API suites.
 
 ## Architecture
 
@@ -106,7 +106,7 @@ A release to `main` needs the maintainer's explicit approval each time. Then car
 - The root Dockerfile builds `/lumo` with the client embedded. Check the `.dockerignore` allowlist when adding source directories or assets. The test driver uses `test/Dockerfile.dockerignore`.
 - The container runs with a read-only root filesystem; only `/app/data` is writable.
 - Branch flow: the maintainer pushes work directly to `dev`, or uses a pull request for a larger or riskier change. Outside contributions come as pull requests against `dev`. `dev` is protected only against force-push and deletion, so a pushed commit that fails the tests stays on the branch and has to be fixed by a new commit; it is not published. `dev` reaches `main` through a pull request once the development build is accepted. `main` is protected (pull request, passing `check`, branch up to date).
-- A push to `dev` or `main` runs the tests and builds a multi-arch image beside them. Only if the tests pass is the image published and verified by digest. `dev` then moves the `edge` tag, `main` moves `latest`. Installations may follow a tag automatically, and any merge, including a docs-only one, produces a new digest. Treat every merge to either branch as a delivery, not a routine push.
+- A push to `dev` runs the fast tests (Python tools, Rust, release API) and builds an amd64 image beside them. A pull request runs every test. A push to `main` of a tree that a pull request run already tested repeats no test and builds both platforms. Only a passing run publishes, and the image is verified by digest; `dev` then moves the `edge` tag, `main` moves `latest`. A change that touches only the files listed in `ci/docs-only.sh` builds nothing; add a path there only if no build or test reads it. The nightly workflow runs every test against `dev`. `docs/DELIVERY.md` has the details. Installations may follow a tag automatically, so treat every push that builds as a delivery.
 - Development must not depend on any particular machine or home server: everything needed to build, test and release is in this repository and on GitHub-hosted runners. `.devcontainer/` gives a ready cloud workspace. `CONTRIBUTING.md` has the contributor-facing version of these rules.
 - Actions are pinned by commit SHA. The repository holds no home credentials, deploy hooks or self-hosted runners; keep it that way.
 - The repository is public, and so are its Actions logs and pull request text. Keep examples fictional (`example.test`). Real hostnames, addresses, operator configuration and credentials do not belong in code, tests, docs, commit messages or PR text. Secret scanning with push protection is enabled on GitHub.

@@ -34,7 +34,7 @@ curl -fsS http://127.0.0.1:3187/healthz
 docker compose exec lumo cat /app/data/setup-code
 ```
 
-The image is `ghcr.io/antonk123/lumo-dashboard`. `latest` follows `main` and is the build to install. `edge` follows `dev` and can break. The package is public, so no registry login is needed.
+The image is `ghcr.io/antonk123/lumo-dashboard`. `latest` follows `main` and is the build to install. `edge` follows `dev`, is built for amd64 only and can break. The package is public, so no registry login is needed.
 
 ## First launch
 
