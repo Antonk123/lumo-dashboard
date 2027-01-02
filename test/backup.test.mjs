@@ -13,7 +13,9 @@ const password = randomBytes(24).toString('hex');
 const headers = { 'x-lumo': '1', 'content-type': 'application/json' };
 function run(dir, command, input) {
   const result = spawnSync(rust, ['backup', command], { input, env: { ...process.env, DATA_DIR: dir } });
-  assert.ifError(result.error);
+  // A command that refuses before it has read its input closes the pipe. The
+  // callers still check the exit status and the output.
+  if (result.error?.code !== 'EPIPE') assert.ifError(result.error);
   return result;
 }
 
