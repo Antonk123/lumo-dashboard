@@ -78,6 +78,29 @@ Leptos renders on the server and hydrates in the browser. Shared session and scr
 
 `tools/reconcile.py` is an optional pull-based updater for a Portainer-managed installation; its contract is in `docs/DELIVERY.md`. `native/server/src/collector.rs` and `tools/collector.py` are exporters for `discovery.json`; the feed schema and limits are in `docs/DISCOVERY.md` and `docs/WIDGETS.md`.
 
+## How agents deliver a change
+
+This applies to every agent working for the maintainer in this repository. It is specific to Lumo.
+
+`dev` means the development branch and the development environment. `main` means the production branch and the production environment. Use `edge`, `latest` and other image tag names only where a technical explanation needs them.
+
+When the maintainer orders a change, own the whole task without waiting to be asked how it is going:
+
+1. Investigate and implement the change.
+2. Run the relevant local tests.
+3. Review the diff.
+4. Commit and push to `dev`. No pull request, unless the change is large or risky or runs in parallel with other work. Never force-push.
+5. Watch the GitHub Actions run until it has finished.
+6. If it fails, find the cause and fix it, or re-run it with a stated reason. A test that fails at random is a defect to fix.
+7. Check that the development environment runs the pushed commit.
+8. Verify the actual behaviour there.
+9. Clean up branches, temporary files and test environments.
+10. Report what was implemented, tested, pushed, deployed and verified.
+
+Do not end the work while a run it depends on is still going. Continue with independent work while tests and builds run. Routine technical steps that are part of the task need no approval. Report a real obstacle that needs the maintainer's decision at once.
+
+A release to `main` needs the maintainer's explicit approval each time. Then carry out the whole release: the pull request from `dev`, the merge, the check that production runs it, and a fast-forward of `dev` to the merge commit on `main`. Open no pull request to bring `main` back into `dev`.
+
 ## Container and delivery
 
 - The root Dockerfile builds `/lumo` with the client embedded. Check the `.dockerignore` allowlist when adding source directories or assets. The test driver uses `test/Dockerfile.dockerignore`.
