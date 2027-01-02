@@ -1,5 +1,6 @@
 //! Schema version of `lumo.sqlite`, stored in `PRAGMA user_version`.
 //! docs/DELIVERY.md explains when a step is compatible with older images.
+//! CI upgrades from and rolls back to the published release on every pull request and every night.
 use sqlx::{AssertSqlSafe, SqliteConnection};
 
 /// Released steps in ascending order. Never edit or remove a released step; add a new one.
