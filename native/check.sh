@@ -21,7 +21,9 @@ fi
 if [[ ${NATIVE_UNIT:-run} != skip ]]; then
   docker build --target unit --output type=cacheonly .
 fi
-docker build -f test/Dockerfile -t "$runner" .
+# NATIVE_UI=skip runs the API suites only and leaves Chromium out of the driver image.
+ui=${NATIVE_UI:-run}
+docker build -f test/Dockerfile --target "$([[ $ui == skip ]] && echo api || echo browser)" -t "$runner" .
 container=$(docker create "$image")
 docker cp "$container:/lumo" "$scratch/lumo"
 docker rm -v "$container" >/dev/null
@@ -32,4 +34,4 @@ run_tests() {
     "$runner" "$@"
 }
 run_tests node --test test/*.test.mjs test/parity.mjs native/contract.mjs
-run_tests npm run test:ui
+if [[ $ui != skip ]]; then run_tests npm run test:ui; fi

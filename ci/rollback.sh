@@ -3,6 +3,8 @@
 # release again, candidate again. docs/DELIVERY.md states the contract.
 set -euo pipefail
 : "${LUMO_IMAGE:?}" "${GITHUB_SHA:?}" "${GITHUB_RUN_ID:?}"
+# The nightly run tests dev from a run that GitHub starts on main.
+revision=${LUMO_REVISION:-$GITHUB_SHA}
 export COMPOSE_PROJECT_NAME="${ROLLBACK_PROJECT:-lumorb${GITHUB_RUN_ID}x${GITHUB_RUN_ATTEMPT:?}}"
 export LUMO_PORT="${LUMO_PORT:-3187}" LUMO_LABEL='Rollback test'
 url="http://127.0.0.1:$LUMO_PORT"
@@ -45,7 +47,7 @@ LUMO_SETUP_CODE="$(docker compose exec -T lumo cat /app/data/setup-code)" phase 
 docker compose stop
 
 export LUMO_IMAGE=$candidate
-start "$GITHUB_SHA" 'candidate'
+start "$revision" 'candidate'
 phase upgraded
 docker compose exec -T lumo /lumo backup create > "$backup"
 docker compose exec -T lumo /lumo backup verify < "$backup"
@@ -57,7 +59,7 @@ phase rolled-back
 docker compose stop
 
 export LUMO_IMAGE=$candidate
-start "$GITHUB_SHA" 'candidate again'
+start "$revision" 'candidate again'
 phase forward
 docker compose exec -T lumo /lumo backup verify < "$backup"
-echo "Rollback: $old -> $GITHUB_SHA -> $old -> $GITHUB_SHA kept all data"
+echo "Rollback: $old -> $revision -> $old -> $revision kept all data"

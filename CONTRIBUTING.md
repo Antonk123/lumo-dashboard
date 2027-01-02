@@ -32,7 +32,7 @@ Every test creates its own temporary data directory. `CLAUDE.md` describes the a
 
 - Open pull requests against `dev`. The `check` job reports the `image` and `unit` jobs, which run in parallel, and it has to pass before a pull request is merged.
 - The maintainer may push directly to `dev`. The same tests then run on the pushed commit, and nothing is published unless they pass.
-- A merge or push to `dev` publishes a development image tagged `edge`. `edge` is the last successfully verified build of a commit that was the tip of `dev` when it was promoted. A merge that is already superseded when its build would start is not built.
+- A merge or push to `dev` runs the fast tests and publishes an amd64 development image tagged `edge`. A pull request runs every test. A change that touches only the documentation listed in `ci/docs-only.sh` builds nothing. `edge` is the last successfully verified build of a commit that was the tip of `dev` when it was promoted. A merge that is already superseded when its build would start is not built.
 - When a development build is accepted, `dev` is merged to `main` through a pull request. That publishes the image tagged `latest`, which is what installations should run.
 - After a release, `main` is merged back into `dev` so the two branches share history.
 
