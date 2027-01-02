@@ -86,8 +86,10 @@ jobs:
           path: ${{ runner.temp }}/tested
           if-no-files-found: error
           retention-days: 30
-  # The Rust tests, beside the image job. The layer cache is only read here and
-  # the test step itself is never taken from it.
+  # The Rust tests, beside the image job. A pull request or manual run always
+  # runs the test step. A push to dev may take it from the cache, which only
+  # happens when every input of the step is byte for byte what it was when the
+  # tests last passed.
   unit:
     needs: plan
     if: needs.plan.outputs.mode == 'full' || needs.plan.outputs.mode == 'fast'
@@ -107,9 +109,12 @@ jobs:
           builder: ${{ steps.buildx.outputs.name }}
           context: .
           target: unit
-          no-cache-filters: unit
+          no-cache-filters: ${{ needs.plan.outputs.mode == 'full' && 'unit' || '' }}
           outputs: type=cacheonly
-          cache-from: type=gha,scope=lumo-amd64
+          cache-from: |
+            type=gha,scope=lumo-amd64
+            type=gha,scope=lumo-unit
+          cache-to: ${{ needs.plan.outputs.mode == 'fast' && 'type=gha,scope=lumo-unit,mode=min,ignore-error=true' || '' }}
   # Each platform on its own hardware, pushed by digest without a tag. Nothing is
   # named here, so these jobs need no queue. They start beside the tests to save
   # time; publish waits for them, so a failed test leaves only untagged digests.
