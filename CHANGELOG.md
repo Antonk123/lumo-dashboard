@@ -4,6 +4,10 @@ Notable changes in numbered releases of Lumo are listed here. The format follows
 
 ## Unreleased
 
+### Added
+
+- Published images carry a signed build attestation that ties the digest to the workflow run and commit that built it. Verify one with `gh attestation verify`; see the README.
+
 ### Changed
 
 - The `edge` image, which follows `dev`, is built for amd64 only. `latest` and numbered releases still cover amd64 and arm64.

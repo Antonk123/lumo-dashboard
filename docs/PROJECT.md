@@ -40,7 +40,6 @@ Earlier comparison builds remain in Git history at `7e69594`. See the [archived 
 Track new items as GitHub issues and link them here while they are the current focus.
 
 - Verify the installed PWA on a physical iPhone: home screen icon, upgrade, sign-in after restart, offline and reconnect.
-- Tie each published image to its workflow run with a build attestation, so an installation can verify more than tags and labels.
 
 ## How decisions are recorded
 

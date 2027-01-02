@@ -80,6 +80,12 @@ export LUMO_IMAGE=ghcr.io/antonk123/lumo-dashboard@sha256:REPLACE_WITH_APPROVED_
 
 You can instead pin a numbered release by its tag, such as `ghcr.io/antonk123/lumo-dashboard:0.5.0` for release 0.5.0. Each release note also gives the image digest.
 
+Images published after release 0.5.0 carry a signed build attestation. With the [GitHub CLI](https://cli.github.com/) you can check that an image was built by this repository's workflow before you run it:
+
+```sh
+gh attestation verify oci://ghcr.io/antonk123/lumo-dashboard:latest --repo Antonk123/lumo-dashboard
+```
+
 Before rolling back to an earlier image, read the upgrade and rollback contract in [Delivery](docs/DELIVERY.md).
 
 ## Back up and restore
