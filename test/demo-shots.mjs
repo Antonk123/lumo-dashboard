@@ -172,6 +172,52 @@ try {
   assert.equal(await phone.page.evaluate(() => document.documentElement.scrollWidth), 393);
   await shot(phone, 'home-phone');
 
+  // Optional: numbered PNG frames of a short walkthrough, for a demo animation. Assemble them with any
+  // tool, for example: ffmpeg -framerate 2/3 -i clip-%02d.png -vf "split[a][b];[a]palettegen[p];[b][p]paletteuse" demo.gif
+  if (process.env.CLIP) {
+    await save({ cards: CARDS });
+    const clip = await open({ viewport: { width: 1200, height: 750 }, storageState: await desktop.context.storageState() });
+    const c = clip.page;
+    let frames = 0;
+    const frame = async () => {
+      await c.mouse.move(0, 0);
+      await c.waitForTimeout(900);
+      const name = `clip-${String(++frames).padStart(2, '0')}.png`;
+      await c.screenshot({ path: join(process.env.CLIP, name) });
+      console.log(name);
+    };
+    const press = (name) => c.getByRole('button', { name, exact: true }).click();
+    await load(c);
+    await frame();
+    await press('Media');
+    await c.getByRole('button', { name: 'Media', exact: true }).scrollIntoViewIfNeeded();
+    await frame();
+    await press('All');
+    await c.getByRole('button', { name: /^Search apps/ }).click();
+    await c.getByLabel('Search apps').pressSequentially('pro', { delay: 60 });
+    await frame();
+    await c.keyboard.press('Escape');
+    await press('Widgets');
+    await press('Library');
+    await frame();
+    await press('Cancel');
+    await press('Discover');
+    const sheet = c.getByRole('dialog', { name: 'Discover', exact: true });
+    await sheet.getByLabel('Homepage file').setInputFiles({
+      name: 'services.yaml', mimeType: 'text/yaml', buffer: Buffer.from(HOMEPAGE),
+    });
+    for (const name of ['Grafana', 'AdGuard', 'Syncthing']) {
+      await sheet.getByRole('button', { name: `Select ${name}`, exact: true }).click();
+    }
+    await sheet.getByRole('button', { name: 'Select Grafana', exact: true }).scrollIntoViewIfNeeded();
+    await frame();
+    await sheet.getByRole('button', { name: 'Add 3 apps', exact: true }).click();
+    await sheet.waitFor({ state: 'hidden' });
+    await c.getByRole('link', { name: /Grafana/ }).first().scrollIntoViewIfNeeded();
+    await frame();
+    await clip.context.close();
+  }
+
   assert.deepEqual(errors, []);
 } finally {
   await browser?.close();
