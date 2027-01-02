@@ -2,6 +2,8 @@
 # Upgrade the published release to the candidate image on the same volume, as a user's pull and up do.
 set -euo pipefail
 : "${LUMO_IMAGE:?}" "${GITHUB_SHA:?}" "${GITHUB_RUN_ID:?}"
+# The nightly run tests dev from a run that GitHub starts on main.
+revision=${LUMO_REVISION:-$GITHUB_SHA}
 export COMPOSE_PROJECT_NAME="lumoup${GITHUB_RUN_ID}x${GITHUB_RUN_ATTEMPT:?}"
 export LUMO_PORT="${LUMO_PORT:-3187}" LUMO_LABEL='Upgrade test'
 url="http://127.0.0.1:$LUMO_PORT"
@@ -22,5 +24,5 @@ node ci/first-run.mjs "$url" setup
 export LUMO_IMAGE="$candidate"
 LUMO_LABEL='Replacement' docker compose up -d --wait --wait-timeout 90
 # The candidate revision proves the switch; the old label proves the volume came along.
-node smoke.mjs "$url" "$GITHUB_SHA" 'Upgrade test'
+node smoke.mjs "$url" "$revision" 'Upgrade test'
 node ci/first-run.mjs "$url" login

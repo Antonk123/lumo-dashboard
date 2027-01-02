@@ -52,10 +52,16 @@ jobs:
         run: NATIVE_IMAGE=lumo:test NATIVE_UNIT=skip npm run check
       - name: Test a clean Compose install, replacement and recovery
         run: LUMO_IMAGE=lumo:test bash ci/smoke.sh
+        env:
+          LUMO_REVISION: ${{ steps.commit.outputs.sha }}
       - name: Upgrade the published release to this build on the same volume
         run: LUMO_IMAGE=lumo:test bash ci/upgrade.sh
+        env:
+          LUMO_REVISION: ${{ steps.commit.outputs.sha }}
       - name: Roll back to the published release after real writes, then upgrade again
         run: LUMO_IMAGE=lumo:test bash ci/rollback.sh
+        env:
+          LUMO_REVISION: ${{ steps.commit.outputs.sha }}
   arm64:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
@@ -82,7 +88,7 @@ jobs:
       - name: Run the arm64 image
         env:
           LUMO_IMAGE: lumo:test
-          GITHUB_SHA: ${{ steps.commit.outputs.sha }}
+          LUMO_REVISION: ${{ steps.commit.outputs.sha }}
         run: bash ci/verify-arm64.sh
   report:
     needs: [regression, arm64]

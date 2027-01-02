@@ -40,7 +40,6 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           bash ci/delivery-plan.sh | tee "$RUNNER_TEMP/plan"
@@ -68,6 +67,25 @@ jobs:
             promote|none) [ "$TESTS" = 'skipped skipped' ] ;;
             *) exit 1 ;;
           esac
+      # A pull request run names the tree it tested, so that the push to main
+      # that follows the merge can publish that tree without testing it again.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mode == 'full'
+        with:
+          persist-credentials: false
+      - id: tree
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mode == 'full'
+        run: |
+          set -euo pipefail
+          echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+          echo "${{ github.run_id }}" > "$RUNNER_TEMP/tested"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request' && needs.plan.outputs.mode == 'full'
+        with:
+          name: tested-${{ steps.tree.outputs.sha }}
+          path: ${{ runner.temp }}/tested
+          if-no-files-found: error
+          retention-days: 30
   # The Rust tests, beside the image job. The layer cache is only read here and
   # the test step itself is never taken from it.
   unit:
@@ -332,7 +350,8 @@ jobs:
             main) channel=latest ;;
             *) exit 1 ;;
           esac
-          if [ "$(bash ci/superseded.sh)" != current=true ]; then
+          state=$(bash ci/superseded.sh)
+          if [ "$state" != current=true ]; then
             # A newer commit that builds is already on the branch. Its own run
             # moves the channel tag if it passes, so this build moves none.
             echo "::notice::Skipped moving $channel: a newer commit on $GITHUB_REF_NAME owns it"
@@ -340,9 +359,10 @@ jobs:
           fi
           # Never move a channel back to an older run. Publishes are queued per
           # branch, so this only refuses what the queue should already prevent.
-          newest=$(docker buildx imagetools inspect "$IMAGE:$channel" --format '{{json .Image}}' 2>/dev/null |
-            jq -r '[.. | objects | .Labels? | objects | ."io.lumo.run" // empty | tonumber] | max // 0' || echo 0)
-          if [ "${newest:-0}" -gt "$GITHUB_RUN_NUMBER" ]; then
+          # The tag exists, so a failure to read it stops the step.
+          newest=$(docker buildx imagetools inspect "$IMAGE:$channel" --format '{{json .Image}}' |
+            jq -er '[.. | objects | .Labels? | objects | ."io.lumo.run" // empty | tonumber] | max // 0')
+          if [ "$newest" -gt "$GITHUB_RUN_NUMBER" ]; then
             echo "::notice::Skipped moving $channel: it holds run $newest, newer than this run"
             exit 0
           fi
