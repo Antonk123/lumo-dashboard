@@ -250,6 +250,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # For the build attestation: an OIDC token to sign with, and the right to store the result.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -323,6 +326,14 @@ jobs:
           case " $ARCHES " in *' arm64 '*) bash ci/verify-arm64.sh ;; esac
           echo "Verified $LUMO_IMAGE" >> "$GITHUB_STEP_SUMMARY"
           echo "Verified $LUMO_IMAGE"
+      # Signed provenance for the verified digest, stored with this repository on GitHub and not in
+      # the registry. It ties the image to this workflow run and commit; see docs/DELIVERY.md.
+      - name: Attest the verified image to this workflow run
+        if: steps.digests.outputs.ready == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.ref.outputs.image }}
+          subject-digest: ${{ steps.build.outputs.digest }}
       - name: Export a short-lived amd64 offline test copy
         if: steps.digests.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' && inputs.offline_copy
         env:
